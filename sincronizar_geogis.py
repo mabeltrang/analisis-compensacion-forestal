@@ -16,12 +16,20 @@ de GeoGIS usando su API. Tres comandos, de menor a mayor riesgo:
                   tus CSV traen un dato explícito distinto. Sin --aplicar solo
                   escribe cambios_propuestos.csv. Con --aplicar guarda primero
                   un respaldo de TODO GeoGIS y luego hace los PATCH.
-                  Nunca cambia un dato por "no aparece en el CSV".
+                  Por defecto nunca cambia un dato por "no aparece en el CSV".
+                  Con --csv-completo SÍ lo hace para MADS y CITES (no nombrada =
+                  No aplica), salvo en nombres dudosos (typos, duplicados) y "sp".
+                  Para UICN existe --uicn-completo, pero NO se recomienda: el CSV
+                  de UICN tiene huecos (ej. Leucaena leucocephala) y nombres nuevos
+                  (ej. Neltuma juliflora en vez de Prosopis juliflora).
 
 Opción útil en cargar y corregir:  --solo "Tectona grandis"  (una sola especie,
 para la primera prueba real).
 
 Cómo se autentica (elige una):
+  GEOGIS_API_KEY                      llave que te dio el administrador. Por defecto se
+                                      envía como cabecera X-API-Key; si no funciona,
+                                      prueba GEOGIS_API_KEY_MODO=bearer
   GEOGIS_JWT                          token ya obtenido, o
   AUTH_URL + GEOGIS_USER + GEOGIS_PASSWORD   el script hace el login solo
                                       (POST {AUTH_URL}/auth/login/)
@@ -69,6 +77,17 @@ COLS_FICHA = [
 _JWT = []
 
 
+def _cabecera_auth():
+    """Devuelve la cabecera de autenticación según lo que haya definido el usuario."""
+    llave = os.environ.get("GEOGIS_API_KEY")
+    if llave:
+        modo = os.environ.get("GEOGIS_API_KEY_MODO", "x-api-key").lower()
+        if modo == "bearer":
+            return {"Authorization": f"Bearer {llave}"}
+        return {"X-API-Key": llave}
+    return {"Authorization": f"Bearer {_token()}"}
+
+
 def _token():
     if _JWT:
         return _JWT[0]
@@ -95,11 +114,10 @@ def _token():
 
 
 def _geogis(metodo, ruta, cuerpo=None):
-    jwt = _token()
     url = ruta if ruta.startswith("http") else f"{GEOGIS_BASE}{ruta}"
     datos = json.dumps(cuerpo).encode() if cuerpo is not None else None
     req = urllib.request.Request(url, data=datos, method=metodo, headers={
-        "Authorization": f"Bearer {jwt}", "Content-Type": "application/json",
+        **_cabecera_auth(), "Content-Type": "application/json",
         "Accept": "application/json"})
     try:
         with urllib.request.urlopen(req, timeout=30) as r:
@@ -393,10 +411,28 @@ def cmd_cargar(args):
         print(f"  creada: {cuerpo['scientific']}")
 
 
+def _nombres_dudosos(esp):
+    """Nombres con pinta de error de digitación, duplicado o sinónimo: no se
+    deben 'corregir' hasta arreglar el nombre (si no, el CSV 'no dice nada' por
+    culpa del nombre y no de la especie)."""
+    dudosos = set()
+    for e in esp:
+        n = e["scientific"]
+        if n.split()[0].lower() != (e.get("gender") or "").lower():
+            dudosos.add(n)
+    nombres = sorted(e["scientific"] for e in esp)
+    for i, a in enumerate(nombres):
+        for b in nombres[i + 1:i + 4]:
+            if a.split()[0] == b.split()[0] and difflib.SequenceMatcher(None, a, b).ratio() > 0.9:
+                dudosos.update((a, b))
+    return dudosos
+
+
 def cmd_corregir(args):
     import datetime
     R = _cargar_reglas()
     esp = especies_geogis()
+    dudosos = _nombres_dudosos(esp) if args.csv_completo else set()
     objetivo = [e for e in esp if not args.solo or e["scientific"].lower() == args.solo.lower()]
     if args.solo and not objetivo:
         sys.exit(f"'{args.solo}' no está en GeoGIS.")
@@ -421,6 +457,19 @@ def cmd_corregir(args):
         if c and c != _cites_codigo(e.get("cites")):
             nuevo["cites"] = _cites_txt(c)
             filas.append(("CITES", e.get("cites"), _cites_txt(c)))
+        if args.csv_completo and n in dudosos:
+            print(f"  nombre dudoso, no se tocó lo que el CSV no dice: {n}")
+        elif args.csv_completo:
+            # Tus CSV son la verdad completa: si no la nombran, no está listada.
+            if args.uicn_completo and not u and "uicn" not in nuevo and _codigo(e.get("uicn")) != "NE":
+                nuevo["uicn"] = ETIQUETAS["NE"]
+                filas.append(("UICN", e.get("uicn"), ETIQUETAS["NE"]))
+            if m is None and "mads" not in nuevo and _codigo(e.get("mads")) != "NA":
+                nuevo["mads"] = ETIQUETAS["NA"]
+                filas.append(("MADS", e.get("mads"), ETIQUETAS["NA"]))
+            if c is None and "cites" not in nuevo and _cites_codigo(e.get("cites")):
+                nuevo["cites"] = _cites_txt(None)
+                filas.append(("CITES", e.get("cites"), _cites_txt(None)))
         if nuevo:
             cambios.append((n, nuevo, filas))
     with open(args.salida, "w", newline="", encoding="utf-8-sig") as f:
@@ -443,17 +492,32 @@ def cmd_corregir(args):
         print(f"  corregida: {n} {list(nuevo)}")
 
 
+def cmd_probar(args):
+    """Prueba de solo lectura: ¿la llave entra a GeoGIS? No cambia nada."""
+    pag = _geogis("GET", "/forest/specie/?page_size=1")
+    print(f"OK: la llave funciona. GeoGIS tiene {pag.get('count')} especies.")
+    print("Esto solo LEYÓ. Para saber si también puede ESCRIBIR, usa el paso de "
+          "prueba con una sola especie (corregir --solo ... --aplicar).")
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     s = p.add_subparsers(dest="cmd", required=True)
+    s.add_parser("probar")
     a = s.add_parser("revisar"); a.add_argument("--salida", default="revision_geogis.xlsx")
     b = s.add_parser("preparar"); b.add_argument("nombres"); b.add_argument("--salida", default="fichas.csv")
     c = s.add_parser("cargar"); c.add_argument("fichas"); c.add_argument("--aplicar", action="store_true")
     c.add_argument("--solo")
     d = s.add_parser("corregir"); d.add_argument("--aplicar", action="store_true")
     d.add_argument("--solo"); d.add_argument("--salida", default="cambios_propuestos.csv")
+    d.add_argument("--csv-completo", action="store_true",
+                   help="tratar los CSV de MADS y CITES como listas completas: lo que "
+                        "no nombran queda MADS=No aplica, CITES=No aplica")
+    d.add_argument("--uicn-completo", action="store_true",
+                   help="ADEMÁS tratar el CSV de UICN como completo (UICN no nombrada = "
+                        "No evaluado). No recomendado: el CSV tiene huecos y nombres viejos")
     args = p.parse_args()
-    {"revisar": cmd_revisar, "preparar": cmd_preparar, "cargar": cmd_cargar,
+    {"probar": cmd_probar, "revisar": cmd_revisar, "preparar": cmd_preparar, "cargar": cmd_cargar,
      "corregir": cmd_corregir}[args.cmd](args)
 
 
