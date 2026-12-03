@@ -1070,11 +1070,79 @@ def _tabla_vedas_html(filas, columnas):
     )
 
 
+def _excel_vedas_por_cars(cars, incluir_nacional=True):
+    """Excel (bytes) con la veda nacional y/o la de las CAR seleccionadas.
+
+    Hojas: 'Vedas' (una fila por entrada de veda, con filtros) y 'Resumen por
+    CAR' (norma, tipo y nº de entradas de cada CAR).
+    """
+    from config.vedas import filas_vedas_para_excel, VEDAS_REGIONALES
+    filas = filas_vedas_para_excel(cars, incluir_nacional=incluir_nacional)
+    registros = []
+    for f in filas:
+        am = (_amenaza_de_fragmentos(tuple(f["frags"])) if f["frags"]
+              else {"MADS": "", "UICN": "", "CITES": ""})
+        sci = [str(n).capitalize() for n in f["frags"]]
+        registros.append({
+            "Ámbito": f["Ámbito"],
+            "CAR": f["CAR"],
+            "Tipo de veda": f["Tipo de veda"],
+            "Nombre común": f["Nombre común"],
+            "Nombre científico": sci[0] if sci else "",
+            "Sinónimos / otros nombres incluidos": ", ".join(sci[1:]),
+            "Alcance": f["Alcance"],
+            "MADS": am["MADS"],
+            "UICN": am["UICN"],
+            "CITES": am["CITES"],
+            "Norma": f["Norma"],
+            "Nota": f["Nota"],
+        })
+    df = pd.DataFrame(registros)
+
+    resumen = []
+    for car in cars:
+        d = VEDAS_REGIONALES.get(car)
+        if not d:
+            continue
+        resumen.append({
+            "CAR": car,
+            "Tipo de veda": d.get("tipo", ""),
+            "Norma": d["norma"],
+            "N.º de entradas propias": len(d.get("spp", [])),
+            "Nota": d["nota"],
+        })
+    df_res = pd.DataFrame(resumen)
+
+    buf = io.BytesIO()
+    with pd.ExcelWriter(buf, engine="openpyxl") as xw:
+        df.to_excel(xw, index=False, sheet_name="Vedas")
+        df_res.to_excel(xw, index=False, sheet_name="Resumen por CAR")
+        anchos = {
+            "Vedas": {"A": 12, "B": 18, "C": 14, "D": 28, "E": 30, "F": 36,
+                      "G": 40, "H": 16, "I": 16, "J": 16, "K": 34, "L": 70},
+            "Resumen por CAR": {"A": 16, "B": 14, "C": 40, "D": 14, "E": 90},
+        }
+        for nombre, ws in xw.sheets.items():
+            for cell in ws[1]:
+                cell.font = Font(bold=True)
+                cell.fill = PatternFill("solid", fgColor="D9CCF0")
+                cell.alignment = Alignment(horizontal="center", vertical="center",
+                                           wrap_text=True)
+            for col, ancho in anchos[nombre].items():
+                ws.column_dimensions[col].width = ancho
+            for row in ws.iter_rows(min_row=2):
+                for cell in row:
+                    cell.alignment = Alignment(vertical="top", wrap_text=True)
+            ws.freeze_panes = "A2"
+            ws.auto_filter.ref = ws.dimensions
+    return buf.getvalue()
+
+
 def _render_tab_consulta_vedas(key_suffix="", todas_vedas=None, car_proyecto=""):
     """Tab único: Consulta de amenaza + cruce de vedas (nacional y las 31 CAR),
     más el cruce con el inventario (si hay uno cargado) y el navegador de
     vedas por CAR. key_suffix evita colisión de keys entre instancias."""
-    from config.vedas import VEDAS_NACIONALES, VEDAS_REGIONALES
+    from config.vedas import VEDAS_NACIONALES, VEDAS_REGIONALES, alcance_entrada
 
     _section("Consulta de Estado de Amenaza y Vedas por Especie", "🔍")
     st.markdown(
@@ -1322,6 +1390,7 @@ def _render_tab_consulta_vedas(key_suffix="", todas_vedas=None, car_proyecto="")
         {
             "Nombre común": sp["nombre_comun"],
             "sci": sp["sci_fragmentos"],
+            "Alcance": alcance_entrada(sp["sci_fragmentos"]),
             **{f"Amenaza {k}": v for k, v in
                _amenaza_de_fragmentos(tuple(sp["sci_fragmentos"])).items()},
             "Norma": sp["norma"],
@@ -1332,6 +1401,7 @@ def _render_tab_consulta_vedas(key_suffix="", todas_vedas=None, car_proyecto="")
     st.markdown(_tabla_vedas_html(rows_nac, [
         ("Nombre común", "Nombre común", "texto"),
         ("Nombre científico", "sci", "sci"),
+        ("Alcance", "Alcance", "largo"),
         ("MADS", "Amenaza MADS", "badge"), ("UICN", "Amenaza UICN", "badge"),
         ("CITES", "Amenaza CITES", "badge"),
         ("Norma", "Norma", "texto"),
@@ -1351,6 +1421,23 @@ def _render_tab_consulta_vedas(key_suffix="", todas_vedas=None, car_proyecto="")
     if not cars_sel:
         st.caption("Selecciona una CAR para ver su veda regional.")
     else:
+        _c1, _c2 = st.columns([1, 2])
+        _incl_nac = _c1.checkbox(
+            "Incluir veda nacional en el Excel", value=True,
+            key=f"vedas_excel_nac{key_suffix}",
+        )
+        _c2.download_button(
+            f"⬇️ Descargar Excel de vedas ({len(cars_sel)} CAR)",
+            data=_excel_vedas_por_cars(tuple(cars_sel), incluir_nacional=_incl_nac),
+            file_name="vedas_" + "_".join(cars_sel[:4]).replace(" ", "")
+                      + ("_y_otras" if len(cars_sel) > 4 else "") + ".xlsx",
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            key=f"dl_vedas_cars{key_suffix}",
+        )
+        st.caption(
+            "ℹ️ Columna **Alcance**: si dice «Todo el género», la veda cubre todas las "
+            "especies de ese género (por eso en la tabla solo aparece el nombre del género)."
+        )
         for car_key in cars_sel:
             datos = VEDAS_REGIONALES[car_key]
             tipo_badge = (
@@ -1367,6 +1454,8 @@ def _render_tab_consulta_vedas(key_suffix="", todas_vedas=None, car_proyecto="")
                 {
                     "Nombre común": sp["nombre_comun"],
                     "sci": sp["sci_fragmentos"],
+                    "Alcance": alcance_entrada(sp["sci_fragmentos"]),
+                    "Norma": sp.get("norma", datos["norma"]),
                     **{f"Amenaza {k}": v for k, v in
                        _amenaza_de_fragmentos(tuple(sp["sci_fragmentos"])).items()},
                 }
@@ -1376,9 +1465,12 @@ def _render_tab_consulta_vedas(key_suffix="", todas_vedas=None, car_proyecto="")
                 st.markdown(_tabla_vedas_html(rows, [
                     ("Nombre común", "Nombre común", "texto"),
                     ("Nombre científico", "sci", "sci"),
+                    ("Alcance", "Alcance", "largo"),
                     ("MADS", "Amenaza MADS", "badge"), ("UICN", "Amenaza UICN", "badge"),
                     ("CITES", "Amenaza CITES", "badge"),
-                ]), unsafe_allow_html=True)
+                ] + ([("Norma", "Norma", "texto")]
+                     if any("norma" in sp for sp in datos.get("spp", [])) else [])),
+                    unsafe_allow_html=True)
             elif datos.get("solo_nacional"):
                 st.caption("👉 Sin especies propias — aplica la veda NACIONAL de arriba.")
             st.markdown("---")

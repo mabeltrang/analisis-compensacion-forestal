@@ -176,35 +176,102 @@ VEDAS_REGIONALES = {
         ]
     },
     "CDMB": {
-        "norma": "Res. 1986 del 1 de diciembre de 1984 CDMB",
+        "norma": "Res. 1986 del 1 de diciembre de 1984 y Res. 0196 del 23 de marzo de 2017 CDMB",
         "tipo": "indefinida",
-        "nota": ("Prohíbe el aprovechamiento de flora silvestre y maderables "
-                 "listados en su jurisdicción (norma señalada 'en revisión' por "
-                 "MADS). Varias entradas son a nivel de género o familia "
-                 "(Nectandra, Aniba, Ocotea, Guatteria, Picramnia, Protium, "
-                 "Cedrela, Tabebuia, Jacaranda, Lecythidaceae). Incluye también "
-                 "líquenes, musgos, helechos y palmas."),
+        "nota": ("Veda de especies maderables en la jurisdicción de la CDMB, por dos "
+                 "resoluciones: la 1986/1984 (norma 'en revisión' por MADS), que lista "
+                 "varios GÉNEROS completos con 'spp' (Nectandra, Aniba, Ocotea, Guatteria, "
+                 "Picramnia, Protium, Cedrela, Tabebuia, Jacaranda) y la familia "
+                 "Lecythidaceae; y la 0196/2017, que lista ESPECIES puntuales. La norma "
+                 "de cada fila está en la columna 'Norma'. Solo se cargan especies "
+                 "maderables (no epífitas, orquídeas, helechos ni herbáceas). Lista de la "
+                 "0196/2017 transcrita de un anexo incompleto: pendiente de completar."),
         "spp": [
-            {"nombre_comun": "Canelo de páramo", "sci_fragmentos": ["drimys granatensis"]},
-            {"nombre_comun": "Roble", "sci_fragmentos": ["quercus humboldtii"]},
-            {"nombre_comun": "Laurel comino / Jigua", "sci_fragmentos": ["nectandra"]},
-            {"nombre_comun": "Laurel comino", "sci_fragmentos": ["aniba"]},
-            {"nombre_comun": "Laurel", "sci_fragmentos": ["ocotea"]},
-            {"nombre_comun": "Yaya / Cargadero", "sci_fragmentos": ["guatteria"]},
-            {"nombre_comun": "Caoba", "sci_fragmentos": ["swietenia macrophylla"]},
-            {"nombre_comun": "Cuasia", "sci_fragmentos": ["mauria amara"]},
-            {"nombre_comun": "Fresno", "sci_fragmentos": ["picramnia", "picrammia"]},
-            {"nombre_comun": "Anime", "sci_fragmentos": ["protium"]},
-            {"nombre_comun": "Cedro", "sci_fragmentos": ["cedrela"]},
-            {"nombre_comun": "Olleto (Lecythidaceae)",
-             "sci_fragmentos": ["lecythidaceae", "lecythis", "eschweilera",
-                                "gustavia", "couratari", "grias", "cariniana"]},
-            {"nombre_comun": "Guayacán", "sci_fragmentos": ["tabebuia", "handroanthus"]},
-            {"nombre_comun": "Gualanday", "sci_fragmentos": ["jacaranda"]},
-            {"nombre_comun": "Carreto", "sci_fragmentos": ["aspidosperma dugandii"]},
-            {"nombre_comun": "Canime", "sci_fragmentos": ["copaifera canime"]},
-            {"nombre_comun": "Abarco", "sci_fragmentos": ["cariniana pyriformis"]},
-            {"nombre_comun": "Palma de cera", "sci_fragmentos": ["ceroxylon"]},
+            {"nombre_comun": "Canelo de páramo", "sci_fragmentos": ["drimys granatensis"],
+             "norma": "Res. 1986/1984 CDMB"},
+            {"nombre_comun": "Roble", "sci_fragmentos": ["quercus humboldtii"],
+             "norma": "Res. 1986/1984 CDMB"},
+            {"nombre_comun": "Laurel comino / Jigua", "sci_fragmentos": ["nectandra"],
+             "norma": "Res. 1986/1984 CDMB"},
+            {"nombre_comun": "Laurel comino", "sci_fragmentos": ["aniba"],
+             "norma": "Res. 1986/1984 CDMB"},
+            {"nombre_comun": "Laurel", "sci_fragmentos": ["ocotea"],
+             "norma": "Res. 1986/1984 CDMB"},
+            {"nombre_comun": "Yaya / Cargadero", "sci_fragmentos": ["guatteria"],
+             "norma": "Res. 1986/1984 CDMB"},
+            {"nombre_comun": "Caoba", "sci_fragmentos": ["swietenia macrophylla"],
+             "norma": "Res. 1986/1984 CDMB"},
+            {"nombre_comun": "Cuasia", "sci_fragmentos": ["mauria amara"],
+             "norma": "Res. 1986/1984 CDMB"},
+            {"nombre_comun": "Fresno", "sci_fragmentos": ["picramnia", "picrammia"],
+             "norma": "Res. 1986/1984 CDMB"},
+            {"nombre_comun": "Anime", "sci_fragmentos": ["protium"],
+             "norma": "Res. 1986/1984 CDMB"},
+            {"nombre_comun": "Cedro", "sci_fragmentos": ["cedrela"],
+             "norma": "Res. 1986/1984 CDMB"},
+            {"nombre_comun": "Olleto (Lecythidaceae)", "sci_fragmentos": ["lecythidaceae", "lecythis", "eschweilera",
+                                "gustavia", "couratari", "grias", "cariniana"],
+             "norma": "Res. 1986/1984 CDMB"},
+            {"nombre_comun": "Guayacán", "sci_fragmentos": ["tabebuia", "handroanthus"],
+             "norma": "Res. 1986/1984 CDMB"},
+            {"nombre_comun": "Gualanday", "sci_fragmentos": ["jacaranda"],
+             "norma": "Res. 1986/1984 CDMB"},
+            {"nombre_comun": "Carreto", "sci_fragmentos": ["aspidosperma dugandii"],
+             "norma": "Res. 1986/1984 CDMB"},
+            {"nombre_comun": "Canime", "sci_fragmentos": ["copaifera canime"],
+             "norma": "Res. 1986/1984 CDMB"},
+            {"nombre_comun": "Abarco", "sci_fragmentos": ["cariniana pyriformis"],
+             "norma": "Res. 1986/1984 CDMB"},
+            {"nombre_comun": "Palma de cera", "sci_fragmentos": ["ceroxylon"],
+             "norma": "Res. 1986/1984 CDMB"},
+            {"nombre_comun": "Pino colombiano", "sci_fragmentos": ['retrophyllum rospigliosii', 'retrophyllum rospigliosi', 'podocarpus oleifolius'],
+             "norma": "Res. 0196/2017 CDMB"},
+            {"nombre_comun": "Magnolio", "sci_fragmentos": ['magnolia santanderiana'],
+             "norma": "Res. 0196/2017 CDMB"},
+            {"nombre_comun": "Laurel comino", "sci_fragmentos": ['aniba perutilis'],
+             "norma": "Res. 0196/2017 CDMB"},
+            {"nombre_comun": "Sin nombre común (Licania pittieri)", "sci_fragmentos": ['licania pittieri'],
+             "norma": "Res. 0196/2017 CDMB"},
+            {"nombre_comun": "Sin nombre común (Parinari pachyphylla)", "sci_fragmentos": ['parinari pachyphylla'],
+             "norma": "Res. 0196/2017 CDMB"},
+            {"nombre_comun": "Sin nombre común (Tapura bullata)", "sci_fragmentos": ['tapura bullata'],
+             "norma": "Res. 0196/2017 CDMB"},
+            {"nombre_comun": "Sin nombre común (Isidodendron tripterocarpum)", "sci_fragmentos": ['isidodendron tripterocarpum'],
+             "norma": "Res. 0196/2017 CDMB"},
+            {"nombre_comun": "Roble", "sci_fragmentos": ['quercus humboldtii'],
+             "norma": "Res. 0196/2017 CDMB"},
+            {"nombre_comun": "Roble negro", "sci_fragmentos": ['colombobalanus excelsa', 'trigonobalanus excelsa'],
+             "norma": "Res. 0196/2017 CDMB"},
+            {"nombre_comun": "Cedro nogal", "sci_fragmentos": ['juglans neotropica'],
+             "norma": "Res. 0196/2017 CDMB"},
+            {"nombre_comun": "Ceiba barrigona", "sci_fragmentos": ['cavanillesia chicamochae', 'cavallinesia chicamochae'],
+             "norma": "Res. 0196/2017 CDMB"},
+            {"nombre_comun": "Sapote de monte", "sci_fragmentos": ['quararibea ruiziana', 'quarabidea ruiziana'],
+             "norma": "Res. 0196/2017 CDMB"},
+            {"nombre_comun": "Mula muerta y otras Gustavia", "sci_fragmentos": ['gustavia dubia', 'gustavia excelsa', 'gustavia longifuniculata', 'gustavia romeroi', 'gustavia santanderensis'],
+             "norma": "Res. 0196/2017 CDMB"},
+            {"nombre_comun": "Olla de mono / Coco cristal", "sci_fragmentos": ['lecythis mesophila', 'lecythis tuyriana'],
+             "norma": "Res. 0196/2017 CDMB"},
+            {"nombre_comun": "Abarco", "sci_fragmentos": ['cariniana pyriformis'],
+             "norma": "Res. 0196/2017 CDMB"},
+            {"nombre_comun": "Siete capas", "sci_fragmentos": ['polylepis quadrijuga'],
+             "norma": "Res. 0196/2017 CDMB"},
+            {"nombre_comun": "Palo de cruz", "sci_fragmentos": ['brownea santanderensis'],
+             "norma": "Res. 0196/2017 CDMB"},
+            {"nombre_comun": "Sapán", "sci_fragmentos": ['clathrotropis brunnea'],
+             "norma": "Res. 0196/2017 CDMB"},
+            {"nombre_comun": "Caracolí", "sci_fragmentos": ['anacardium excelsum'],
+             "norma": "Res. 0196/2017 CDMB"},
+            {"nombre_comun": "Cedro", "sci_fragmentos": ['cedrela odorata'],
+             "norma": "Res. 0196/2017 CDMB"},
+            {"nombre_comun": "Caoba", "sci_fragmentos": ['swietenia macrophylla', 'swietenia macrophila'],
+             "norma": "Res. 0196/2017 CDMB"},
+            {"nombre_comun": "Sin nombre común (Oreopanax)", "sci_fragmentos": ['oreopanax trianae', 'oreopanax velutinum'],
+             "norma": "Res. 0196/2017 CDMB"},
+            {"nombre_comun": "Guayacán polvillo", "sci_fragmentos": ['bulnesia arborea'],
+             "norma": "Res. 0196/2017 CDMB"},
+            {"nombre_comun": "Carreto", "sci_fragmentos": ['aspidosperma polyneuron'],
+             "norma": "Res. 0196/2017 CDMB"},
         ]
     },
     "CORANTIOQUIA": {
@@ -873,7 +940,7 @@ def consultar_veda(nombre_cientifico: str, nombre_comun: str = "",
                 if match:
                     en_reg = True
                     info_reg = {
-                        "norma": reg["norma"],
+                        "norma": sp.get("norma", reg["norma"]),
                         "nota": reg["nota"],
                         "tipo": reg["tipo"],
                         "nombre_comun": sp["nombre_comun"]
@@ -982,3 +1049,90 @@ def resumen_vedas_inventario(df_especies, car: str = "") -> dict:
             resultado["n_ind_sin_veda"] += n
 
     return resultado
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# ALCANCE TAXONÓMICO DE UNA ENTRADA DE VEDA
+# ─────────────────────────────────────────────────────────────────────────────
+def alcance_entrada(sci_fragmentos) -> str:
+    """Dice a qué nivel taxonómico aplica una entrada de veda.
+
+    Regla del sistema (así funciona `consultar_veda`): si la entrada trae solo
+    el nombre de un género (una palabra, ej. 'nectandra') o de una familia
+    (ej. 'lecythidaceae'), la veda cubre TODAS las especies de ese género o
+    familia, porque la búsqueda es por coincidencia del nombre.
+    Si trae 'Género especie' (dos palabras), la veda es solo para esa especie.
+    """
+    solo_especies = []
+    generos = []
+    familias = []
+    for frag in sci_fragmentos:
+        palabras = _normalizar(frag).split()
+        if len(palabras) >= 2:
+            solo_especies.append(frag)
+        elif palabras and palabras[0].endswith("aceae"):
+            familias.append(palabras[0].capitalize())
+        elif palabras:
+            generos.append(palabras[0].capitalize())
+
+    partes = []
+    if familias:
+        partes.append("Toda la familia: " + ", ".join(familias))
+    if generos:
+        partes.append("Todo el género o grupo: " + ", ".join(generos))
+    if solo_especies and partes:
+        partes.append("Más especies puntuales")
+    if not partes:
+        return "Solo la(s) especie(s) indicada(s)"
+    return " · ".join(partes)
+
+
+def filas_vedas_para_excel(cars, incluir_nacional=True):
+    """Filas (dicts) con la veda nacional y/o la de las CAR indicadas.
+
+    Cada fila es una entrada de veda. Para las CAR sin veda regional propia
+    se agrega una fila que lo explica, para que no queden vacías en el Excel.
+    Las columnas de amenaza (MADS/UICN/CITES) las agrega la app, que es la
+    que tiene cargadas las listas de amenaza.
+    """
+    filas = []
+    if incluir_nacional:
+        for sp in VEDAS_NACIONALES:
+            filas.append({
+                "Ámbito": "NACIONAL",
+                "CAR": "Todas (nacional)",
+                "Tipo de veda": "indefinida",
+                "Norma": sp["norma"],
+                "Nombre común": sp["nombre_comun"],
+                "frags": list(sp["sci_fragmentos"]),
+                "Alcance": alcance_entrada(sp["sci_fragmentos"]),
+                "Nota": sp["nota"],
+            })
+    for car in cars:
+        datos = VEDAS_REGIONALES.get(car)
+        if not datos:
+            continue
+        spp = datos.get("spp", [])
+        for sp in spp:
+            filas.append({
+                "Ámbito": "REGIONAL",
+                "CAR": car,
+                "Tipo de veda": datos.get("tipo", ""),
+                "Norma": sp.get("norma", datos["norma"]),
+                "Nombre común": sp["nombre_comun"],
+                "frags": list(sp["sci_fragmentos"]),
+                "Alcance": alcance_entrada(sp["sci_fragmentos"]),
+                "Nota": datos["nota"],
+            })
+        if not spp:
+            filas.append({
+                "Ámbito": "REGIONAL",
+                "CAR": car,
+                "Tipo de veda": datos.get("tipo", ""),
+                "Norma": datos["norma"],
+                "Nombre común": "(sin especies propias)",
+                "frags": [],
+                "Alcance": "Aplica solo la veda nacional" if datos.get("solo_nacional") else "",
+                "Nota": datos["nota"],
+            })
+    return filas
