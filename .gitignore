@@ -18,3 +18,9 @@ temp/
 
 # Streamlit
 .streamlit/
+
+# Archivos de trabajo de sincronizar_geogis.py (no subir al repo)
+cambios_propuestos.csv
+fichas.csv
+revision_geogis*.xlsx
+respaldo_geogis_*.json
