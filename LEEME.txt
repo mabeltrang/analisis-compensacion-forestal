@@ -1,0 +1,15 @@
+CAMBIOS PARA EL REPO analisis-compensacion-forestal
+===================================================
+Son 3 archivos. Súbelos a la raíz del repo, respetando la carpeta config:
+
+  sincronizar_geogis.py            -> raíz del repo (reemplaza el que está)
+  config/sinonimos_geogis.csv      -> carpeta config (archivo NUEVO)
+  .gitignore                       -> raíz del repo (reemplaza el que está)
+
+Qué cambia:
+  1. corregir ahora usa los sinónimos: si tus CSV traen un nombre distinto al de
+     GeoGIS (ej. Neltuma juliflora en vez de Prosopis juliflora) los empareja.
+  2. config/sinonimos_geogis.csv trae 7 alias ya revisados.
+  3. .gitignore ignora los archivos de trabajo (cambios, fichas, respaldos).
+
+Para agregar un sinónimo nuevo, añade una línea:  nombre_en_tus_CSV,nombre_en_GeoGIS

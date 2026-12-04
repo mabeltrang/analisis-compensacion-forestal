@@ -23,6 +23,11 @@ de GeoGIS usando su API. Tres comandos, de menor a mayor riesgo:
                   de UICN tiene huecos (ej. Leucaena leucocephala) y nombres nuevos
                   (ej. Neltuma juliflora en vez de Prosopis juliflora).
 
+Sinónimos: el archivo config/sinonimos_geogis.csv (columnas alias,nombre_geogis)
+dice "este nombre de tus CSV es esta especie de GeoGIS". Ejemplo: Neltuma juliflora
+(nombre actual en el CSV de UICN) -> Prosopis juliflora (nombre en GeoGIS). 'corregir'
+lo usa para emparejar; 'preparar' lo va completando solo.
+
 Opción útil en cargar y corregir:  --solo "Tectona grandis"  (una sola especie,
 para la primera prueba real).
 
@@ -261,6 +266,14 @@ def _leer_sinonimos():
                 for r in csv.DictReader(f)}
 
 
+def _alias_por_especie(norm):
+    """{nombre de GeoGIS normalizado: [alias normalizados]} desde sinonimos_geogis.csv."""
+    out = {}
+    for alias, nombre in _leer_sinonimos().items():
+        out.setdefault(norm(nombre), []).append(norm(alias))
+    return out
+
+
 def _anotar_sinonimo(alias, nombre):
     nuevo = not SINONIMOS.exists()
     with open(SINONIMOS, "a", newline="", encoding="utf-8-sig") as f:
@@ -432,7 +445,10 @@ def cmd_corregir(args):
     import datetime
     R = _cargar_reglas()
     esp = especies_geogis()
+    alias = _alias_por_especie(R["norm"])
     dudosos = _nombres_dudosos(esp) if args.csv_completo else set()
+    # Un nombre dudoso por género distinto o sinónimo ya resuelto con alias deja de serlo.
+    dudosos = {d for d in dudosos if R["norm"](d) not in alias}
     objetivo = [e for e in esp if not args.solo or e["scientific"].lower() == args.solo.lower()]
     if args.solo and not objetivo:
         sys.exit(f"'{args.solo}' no está en GeoGIS.")
@@ -445,15 +461,17 @@ def cmd_corregir(args):
         nn = R["norm"](n)
         gen = nn.split()[0]
         nuevo, filas = {}, []
-        u = R["uicn"].get(" ".join(nn.split()[:2]))
+        # Nombres con los que esta especie puede aparecer en tus CSV: el suyo y sus alias.
+        cand = [nn] + alias.get(nn, [])
+        u = next((x for x in (R["uicn"].get(" ".join(c.split()[:2])) for c in cand) if x), None)
         if u in ETIQUETAS and u != _codigo(e.get("uicn")):
             nuevo["uicn"] = ETIQUETAS[u]
             filas.append(("UICN", e.get("uicn"), ETIQUETAS[u]))
-        m = R["mads"].get(nn)
+        m = next((x for x in (R["mads"].get(c) for c in cand) if x is not None), None)
         if m in ETIQUETAS and m != _codigo(e.get("mads")):
             nuevo["mads"] = ETIQUETAS[m]
             filas.append(("MADS", e.get("mads"), ETIQUETAS[m]))
-        c = _cites_de(nn, R)
+        c = next((x for x in (_cites_de(c, R) for c in cand) if x is not None), None)
         if c and c != _cites_codigo(e.get("cites")):
             nuevo["cites"] = _cites_txt(c)
             filas.append(("CITES", e.get("cites"), _cites_txt(c)))
