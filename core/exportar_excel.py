@@ -248,7 +248,7 @@ def build_excel(datos):
     resumen = h
 
     # ── 2. Coberturas y FCAFU (Tablas 4 y 10) ────────────────────────────────
-    hc = Hoja(wb, "Coberturas y FCAFU", "Coberturas afectadas y FCAFU", sub, [26, 14, 12, 12, 12, 13, 14])
+    hc = Hoja(wb, "Coberturas y FCAFU", "Coberturas afectadas y FCAFU", sub, [26, 14, 12, 12, 12, 14, 18, 14, 14])
     cobs = datos["coberturas"]
     f4 = hc.fila + 2                      # primera fila de datos (título + encabezado)
     u4_ = f4 + len(cobs) - 1
@@ -267,20 +267,29 @@ def build_excel(datos):
     for i, c in enumerate(cobs):
         r = fila_dato + i
         filas10.append([c["cobertura"], c["area_ha"], c["A"], c["B"], c["C"],
-                        f"=1+C{r}+D{r}+E{r}", f"=B{r}*F{r}"])
+                        f"=1+C{r}+D{r}+E{r}", c.get("fcafu_aprobado"),
+                        f"=IF(ISNUMBER(G{r}),G{r},F{r})", f"=B{r}*H{r}"])
     p10, u10 = hc.tabla(
         "Tabla 10. Resultado del cálculo del FCAFU por cobertura y del área a compensar",
-        ["Cobertura", "AT(i) (ha)", "a", "b", "c", "FCAFU(i)", "AC(i) (ha)"],
+        ["Cobertura", "AT(i) (ha)", "a", "b", "c", "FCAFU calculado", "Factor aprobado en resolución",
+         "FCAFU(i) aplicado", "AC(i) (ha)"],
         filas10,
-        formatos={1: FMT_HA, 2: FMT_FACTOR, 3: FMT_FACTOR, 4: FMT_FACTOR, 5: FMT_FACTOR, 6: FMT_HA},
-        total=["Área total a compensar", None, None, None, None, None, f"=SUM(G{fila_dato}:G{fila_dato + len(cobs) - 1})"],
+        formatos={1: FMT_HA, 2: FMT_FACTOR, 3: FMT_FACTOR, 4: FMT_FACTOR, 5: FMT_FACTOR,
+                  6: FMT_FACTOR, 7: FMT_FACTOR, 8: FMT_HA},
+        total=["Área total a compensar", None, None, None, None, None, None, None,
+               f"=SUM(I{fila_dato}:I{fila_dato + len(cobs) - 1})"],
+        alto_encabezado=44,
     )
+    for r in range(p10, u10 + 1):           # casilla editable, en amarillo
+        hc.ws.cell(row=r, column=7).fill = PatternFill("solid", fgColor="FFF2A8")
+    hc.nota("Celdas amarillas: escribe el factor aprobado en la resolución y todo el libro se "
+            "recalcula. Si quedan vacías se usa el FCAFU calculado.", color=TEXTO, italica=False)
     hc.nota("FCAFU(i) = 1 + a + b + c.  a: grado de transformación (Tabla 3, Res. 0305/2026); "
             "b: amenaza, promedio por individuo del valor máximo entre MADS, CITES e IUCN "
-            "(CR = 1,0; EN = 0,6; VU = 0,4); c: diversidad según S/N.  AC(i) = AT(i) × FCAFU(i).")
+            "(CR = 1,0; EN = 0,6; VU = 0,4); c: diversidad según S/N.  AC(i) = AT(i) × FCAFU(i) aplicado.")
     hc.ws.freeze_panes = "B4"
     rango_at = f"'Coberturas y FCAFU'!$B${p10}:$B${u10}"
-    rango_fc = f"'Coberturas y FCAFU'!$F${p10}:$F${u10}"
+    rango_fc = f"'Coberturas y FCAFU'!$H${p10}:$H${u10}"
 
     # ── 3. ATC por rango (Tablas 9 y 11) + gráfico ───────────────────────────
     ha = Hoja(wb, "ATC por rango", "Área total a compensar por jerarquía de zonificación", sub, [14, 70, 18, 16])
@@ -537,7 +546,7 @@ def build_excel(datos):
     h.tabla(
         "Resultados principales",
         ["Indicador", "Valor"],
-        [["Área total a compensar AC (ha)", f"='Coberturas y FCAFU'!G{u10 + 1}"],
+        [["Área total a compensar AC (ha)", f"='Coberturas y FCAFU'!I{u10 + 1}"],
          ["ATC mínimo (ha)", f"=MIN({rango_atc})"],
          ["ATC máximo (ha)", f"=MAX({rango_atc})"],
          ["Especies con categoría de amenaza", len({a['nombre'] for a in datos['amenazadas']})],

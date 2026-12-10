@@ -26,6 +26,7 @@ from config import settings
 from config.ecosistemas_k import ECOSISTEMAS_K, k_por_ecosistema, DEFAULT_ECOSISTEMA
 from config.generos_alta_amenaza import es_genero_alta_amenaza
 from config.zonas_vida import detectar_zona_vida, ZONAS_VIDA
+from core import alertas_ui
 from core.siembra import leer_especies_inventario, armar_lista_siembra
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -1758,6 +1759,24 @@ with st.spinner("Procesando inventario forestal (criterios A, B, C)..."):
     except Exception as e:
         st.error(f"❌ Error procesando inventario: {e}"); st.stop()
 
+# ── Factor aprobado por la autoridad (reemplaza el FCAFU calculado) ──────
+with st.expander("📌 ¿Ya tienes resolución? Escribe aquí el factor aprobado (opcional)"):
+    st.caption("Deja vacío para usar el calculado. El factor que escribas reemplaza al FCAFU "
+               "de esa cobertura en el área a compensar, la adicionalidad y el Excel.")
+    for _cob, _d in fcafu_por_cobertura.items():
+        _d["FCAFU_calculado"] = _d["FCAFU"]
+        _aprobado = st.number_input(
+            f"{_cob} — calculado: {_d['FCAFU']:.3f}",
+            min_value=0.0, value=None, step=0.05, format="%.3f",
+            key=f"fcafu_res_{impacto_file.name}_{excel_file.name}_{_cob}",
+        )
+        _d["FCAFU_aprobado"] = _aprobado
+        if _aprobado is not None:
+            _d["FCAFU"] = _aprobado
+_con_resolucion = [c for c, d in fcafu_por_cobertura.items() if d["FCAFU_aprobado"] is not None]
+if _con_resolucion:
+    st.info("📌 Usando el factor aprobado en la resolución para: " + ", ".join(_con_resolucion))
+
 with st.spinner("Calculando ATC por rango..."):
     try:
         atc_resultados = atc.calcular_atc_por_rangos(fcafu_por_cobertura, ctx)
@@ -1851,11 +1870,12 @@ _zv_auto, _zv_motivo = detectar_zona_vida(_bioma_ctx, _elev_ctx)
 # Orden del flujo: datos → cálculo → apoyo → exportar al final.
 # (El código de cada pestaña sigue en el mismo orden del archivo; solo cambia
 # el orden visual, así que la nota de session_state de Exportar sigue valiendo.)
-tab1, tab2, tab3, tab4, tab6, tab7, tab5 = st.tabs([
+tab1, tab2, tab3, tab4, tab8, tab6, tab7, tab5 = st.tabs([
     "📍 Contexto",
     "🌳 FCAFU",
     "📐 ATC",
     "🌱 Adicionalidad",
+    "🛰️ Alertas recientes",
     "🔍 Consulta y Vedas",
     "🌿 Especies por zona de vida",
     "📥 Exportar",
@@ -1880,7 +1900,7 @@ with tab1:
     ])
 
     _section("Tasa de Pérdida de Bosque BAU (Hansen GFC)", "🌲")
-    st.caption("Calculada con Hansen GFC 2001–2023 sobre cada unidad espacial. "
+    st.caption("Calculada con Hansen GFC 2001–2025 sobre cada unidad espacial. "
                "Cada nivel jerárquico usa la tasa de su unidad.")
 
     _metric_row([
@@ -1960,7 +1980,8 @@ for cob, d in fcafu_por_cobertura.items():
 # ════════════════════════════════════════════════════════════════════════
 with tab2:
     _section("FCAFU por cobertura", "🌳")
-    st.caption("FCAFU = 1 + A + B + C  ·  Manual 2026 (Res. 0305/2026 MADS)")
+    st.caption("FCAFU = 1 + A + B + C  ·  Manual 2026 (Res. 0305/2026 MADS). "
+               "Si escribiste un factor aprobado en resolución, la columna FCAFU muestra ese valor.")
 
     if fcafu_por_cobertura:
         # ── Alerta de vedas: una línea; el detalle va plegado ─────────────
@@ -2409,6 +2430,7 @@ with tab5:
                 "cobertura": cob, "area_ha": round(areas.get(cob, 0), 4),
                 "N": d.get("N", 0), "S": d.get("S", 0),
                 "A": d.get("A", 0), "B": d.get("B", 0), "C": d.get("C", 0),
+                "fcafu_aprobado": d.get("FCAFU_aprobado"),
                 "n_amenazadas": len({sp.get("nombre_cientifico") for sp in d.get("amenazadas", [])}),
                 "n_veda": len({v["nombre_cientifico"] for v in todas_vedas if v["cobertura"] == cob}),
             })
@@ -2560,5 +2582,8 @@ with tab6:
 # ════════════════════════════════════════════════════════════════════════
 # TAB 7 — ESPECIES RECOMENDADAS POR ZONA DE VIDA
 # ════════════════════════════════════════════════════════════════════════
+with tab8:
+    alertas_ui.render(gdf_impacto, ctx)
+
 with tab7:
     _render_tab_especies_zv(zv_auto=_zv_auto, zv_motivo=_zv_motivo, inventario_barra=excel_file)

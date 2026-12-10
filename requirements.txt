@@ -12,3 +12,4 @@ streamlit-folium
 geemap
 lxml
 pyproj
+requests

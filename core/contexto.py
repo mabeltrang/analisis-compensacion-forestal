@@ -265,6 +265,7 @@ def obtener_contexto_impacto(gdf):
         # request; exponerlas no dispara ninguna llamada nueva a GEE.
         'municipio_geom':       municipio_geom,
         'szh_geom':             szh_geom,
+        'zh_geom':              zh_geom,
     }
 
 

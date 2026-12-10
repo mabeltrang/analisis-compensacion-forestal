@@ -1,20 +1,18 @@
-CAMBIOS PARA analisis-compensacion-forestal (especies para siembra)
+CAMBIOS (incluye los de alertas que aun no habias subido)
 
-Sube estos 6 archivos a GitHub respetando las carpetas:
+Reemplazar / agregar en GitHub, respetando las carpetas:
+  app.py
+  requirements.txt
+  core/contexto.py
+  core/exportar_excel.py
+  core/mapbiomas.py      (nuevo)
+  core/alertas_ui.py     (nuevo)
 
-  app.py                        -> raíz (reemplaza)
-  core/siembra.py               -> carpeta core (NUEVO)
-  core/exportar_excel.py        -> carpeta core (reemplaza)
-  config/especies_no_nativas.py -> carpeta config (reemplaza)
-  config/origen_colombia_wcvp.csv -> carpeta config (NUEVO)
-  config/arboles_colombia.csv     -> carpeta config (NUEVO)
+1. Factor aprobado en resolucion
+   - En la app: despues de subir los archivos, abrir "Ya tienes resolucion?"
+     y escribir el factor por cobertura. Vacio = usa el calculado.
+   - En el Excel: hoja "Coberturas y FCAFU", casilla amarilla.
+     Todo el libro se recalcula solo.
 
-Sube los 6 juntos: app.py necesita core/siembra.py para abrir.
-
-Para agregar una exótica nueva, edita config/especies_no_nativas.py y añade
-el nombre en minúsculas dentro de INTRODUCIDAS_EN_COLOMBIA, por ejemplo:
-    "tamarindus indica",
-
-Para completar un grupo sucesional, edita config/arboles_colombia.csv
-(columnas "Grupo sucesional" y "Fuente del grupo"). Usa: Pionera, Secundaria,
-Secundaria tardía o Tardía.
+2. Alertas recientes: ahora se puede subir el shapefile descargado de
+   MapBiomas Alerta (pestana Downloads), sin usar la API.
