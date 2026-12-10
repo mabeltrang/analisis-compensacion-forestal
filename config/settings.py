@@ -124,3 +124,7 @@ VEDA_VALOR_UNERGY = 0.6
 # ─── Configuración inventario ────────────────────────────────────────────────
 DAP_MIN_DEFAULT    = 9.86   # cm  (CAP ≥ 31 cm → DAP = 31/π ≈ 9.87 cm)
 HORIZONTE_TEMPORAL = 15     # años
+
+# Alertas MapBiomas (shapefile descargado y subido como tabla a Earth Engine).
+# Para actualizarlas: reemplaza el asset con el mismo nombre.
+ASSET_ALERTAS = "projects/ndvi-restauracion/assets/alertas_mapbiomas"

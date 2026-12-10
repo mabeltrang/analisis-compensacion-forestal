@@ -7,6 +7,7 @@ Reemplazar / agregar en GitHub, respetando las carpetas:
   core/exportar_excel.py
   core/mapbiomas.py      (nuevo)
   core/alertas_ui.py     (nuevo)
+  config/settings.py
 
 1. Factor aprobado en resolucion
    - En la app: despues de subir los archivos, abrir "Ya tienes resolucion?"
@@ -16,3 +17,7 @@ Reemplazar / agregar en GitHub, respetando las carpetas:
 
 2. Alertas recientes: ahora se puede subir el shapefile descargado de
    MapBiomas Alerta (pestana Downloads), sin usar la API.
+
+3. Alertas guardadas en Earth Engine
+   Subir el shapefile como tabla con este nombre:
+   projects/ndvi-restauracion/assets/alertas_mapbiomas

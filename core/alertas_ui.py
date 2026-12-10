@@ -12,6 +12,7 @@ import streamlit as st
 from shapely.geometry import shape
 from shapely.ops import unary_union
 
+from config import settings
 from core import mapbiomas
 
 
@@ -19,6 +20,25 @@ from core import mapbiomas
 def _geometria_gee(clave, _geom):
     """Trae una geometría de Earth Engine (simplificada a 100 m) como shapely."""
     return shape(ee.Geometry(_geom).simplify(maxError=100).getInfo())
+
+
+@st.cache_data(show_spinner=False, max_entries=8, ttl=6 * 3600)
+def _alertas_gee(asset, caja):
+    """Alertas del asset de Earth Engine que tocan la caja de consulta."""
+    tabla = ee.FeatureCollection(asset).filterBounds(ee.Geometry.Rectangle(list(caja)))
+    total = tabla.size().getInfo()
+    elementos = []
+    for inicio in range(0, total, 500):
+        elementos += tabla.toList(500, inicio).getInfo()
+    if not elementos:
+        return []
+    filas = [{**{k.lower(): v for k, v in e["properties"].items()},
+              "geometry": shape(e["geometry"])} for e in elementos]
+    gdf = gpd.GeoDataFrame(filas, geometry="geometry", crs="EPSG:4326")
+    faltan = [c for c in ("codealerta", "anodetec") if c not in gdf.columns]
+    if faltan:
+        raise ValueError(f"El asset no tiene la columna {', '.join(faltan)}.")
+    return _a_alertas(gdf, caja)
 
 
 def _credenciales():
@@ -50,7 +70,7 @@ def _a_alertas(gdf, caja):
     alertas = []
     for r in gdf.cx[oeste:este, sur:norte].to_dict("records"):
         fecha = r.get("datadetec")
-        if fecha is None or pd.isna(fecha):
+        if fecha is None or pd.isna(fecha) or not str(fecha)[:4].isdigit() or len(str(fecha)) > 25:
             fecha = int(r["anodetec"]) if pd.notna(r["anodetec"]) else ""
         alertas.append({
             "alertCode": r["codealerta"], "detectedAt": str(fecha),
@@ -68,7 +88,7 @@ def render(gdf_impacto, ctx):
     )
 
     modo = st.radio("¿Cómo traes las alertas?",
-                    ["Subir el archivo descargado", "Conectar con mi cuenta (API)"],
+                    ["Ya cargadas en la app", "Subir un archivo", "Conectar con mi cuenta (API)"],
                     horizontal=True, key="mb_modo")
     usar_api = modo.startswith("Conectar")
     email = password = archivo = None
@@ -79,6 +99,10 @@ def render(gdf_impacto, ctx):
             email = st.text_input("Correo de MapBiomas Alerta", key="mb_email")
             password = st.text_input("Contraseña", type="password", key="mb_password")
         listo = bool(email and password)
+    elif modo.startswith("Ya"):
+        st.caption("Usa las alertas guardadas en Earth Engine. Reflejan el día en que se "
+                   "subió el archivo; para actualizarlas hay que reemplazarlo.")
+        listo = True
     else:
         st.caption("En la plataforma de MapBiomas Alerta entra a **Downloads** y descarga el "
                    "«Shapefile de las Alertas». Súbelo aquí en .zip.")
@@ -87,7 +111,7 @@ def render(gdf_impacto, ctx):
         listo = archivo is not None
 
     poligono = unary_union(list(gdf_impacto.to_crs("EPSG:4326").geometry))
-    origen = "api" if usar_api else getattr(archivo, "file_id", "")
+    origen = getattr(archivo, "file_id", modo)
     clave = f"{origen}|{poligono.wkt}|{ctx.get('municipio')}|{ctx.get('szh')}|{ctx.get('zh')}"
 
     if st.button("Consultar alertas", type="primary", key="mb_consultar",
@@ -108,6 +132,9 @@ def render(gdf_impacto, ctx):
                 alertas = mapbiomas.descargar_alertas(
                     token, caja, avance=lambda p, anio: barra.progress(p, text=f"Descargado {anio}"))
                 barra.empty()
+            elif modo.startswith("Ya"):
+                with st.spinner("Leyendo las alertas de Earth Engine..."):
+                    alertas = _alertas_gee(settings.ASSET_ALERTAS, tuple(caja))
             else:
                 with st.spinner("Leyendo el archivo..."):
                     alertas = _a_alertas(_leer_archivo(archivo), caja)
