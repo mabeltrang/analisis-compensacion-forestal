@@ -522,6 +522,9 @@ def build_excel(datos):
     else:
         hz_.nota("No hay especies para la zona de vida seleccionada.")
 
+    # ── Alertas recientes (MapBiomas Alerta) ─────────────────────────────────
+    _hojas_alertas(wb, sub, datos.get("alertas"))
+
     # ── 10. Fuentes ──────────────────────────────────────────────────────────
     hf = Hoja(wb, "Fuentes", "Metodología y fuentes", sub, [120])
     for f in datos["fuentes"]:
@@ -573,6 +576,38 @@ def build_excel(datos):
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
+
+
+def _hojas_alertas(wb, sub, al):
+    h = Hoja(wb, "Alertas recientes", "Pérdida reciente de vegetación natural", sub,
+             [46, 18, 24, 26, 28, 16])
+    if not al:
+        h.nota("No se pudieron consultar las alertas al generar este archivo.",
+               color="A04A00", italica=False)
+        return
+    h.tabla("¿Qué está causando la pérdida de vegetación natural?",
+            list(al["principal"].columns), al["principal"].values.tolist(),
+            formatos={2: "#,##0.0"}, ajustar={0, 3}, alto_encabezado=36)
+    h.subtitulo("Texto para el plan")
+    for parrafo in al["texto"]:
+        h.nota(parrafo, color=TEXTO, italica=False, alto=14 * (len(parrafo) // 140 + 1) + 6)
+    h.nota("Fuente: Proyecto MapBiomas Alerta Colombia - Sistema de validación y refinamiento de "
+           "alertas de pérdida de vegetación natural. https://plataforma.colombia.alerta.mapbiomas.org "
+           f"(consulta: {al['fecha']:%d/%m/%Y}).", alto=28)
+    h.espacio()
+    if al["detalle"].empty:
+        return
+    h.tabla("Todas las causas", list(al["vectores"].columns), al["vectores"].values.tolist(),
+            formatos={3: FMT_ENTERO, 4: "#,##0.00", 5: "0.0"})
+    h.tabla("Hectáreas por año de detección", list(al["por_anio"].columns),
+            al["por_anio"].values.tolist())
+
+    det = al["detalle"]
+    hd = Hoja(wb, "Detalle alertas", "Detalle de las alertas", sub, [22, 32, 14, 14, 8, 16, 16, 18, 18])
+    hd.tabla(None, list(det.columns),
+             [[None if v != v else v for v in fila] for fila in det.values.tolist()],
+             alto_encabezado=36)
+    hd.ws.freeze_panes = "A5"
 
 
 # ── utilidades internas ──────────────────────────────────────────────────────

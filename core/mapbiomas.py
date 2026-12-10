@@ -1,110 +1,17 @@
 # -*- coding: utf-8 -*-
-"""
-core/mapbiomas.py
-
-Alertas de pérdida de vegetación natural de MapBiomas Alerta Colombia (API
-GraphQL v2) cruzadas con polígonos. Las consultas siguen las del plugin oficial
-de QGIS: https://github.com/Lanamara/MapBiomas-Alerta
-
-Es información COMPLEMENTARIA: no reemplaza la TPACB calculada con Hansen.
-"""
-from datetime import date
-
-import geopandas as gpd
+"""Cruce de las alertas de MapBiomas Alerta Colombia con las unidades del plan."""
 import pandas as pd
-import requests
+import geopandas as gpd
 from shapely import make_valid, wkt
 from shapely.ops import unary_union
 
-URL_API = "https://plataforma.colombia.alerta.mapbiomas.org/api/v2/graphql"
-CRS_AREA = "EPSG:9377"      # MAGNA-SIRGAS origen nacional (áreas en metros)
-ANIO_INICIAL = 2020
-_POR_PAGINA = 500
+CRS_AREA = "EPSG:9377"
 
-_LOGIN = """
-mutation SignIn($email: String!, $password: String!) {
-  signIn(email: $email, password: $password) { token }
-}
-"""
+# Qué rango del plan corresponde a cada unidad
+RANGOS = {"Municipio": "1 y 4", "Subzona hidrográfica": "2 y 5", "Zona hidrográfica": "3"}
 
-_ALERTAS = """
-query Alerts($page: Int, $limit: Int, $startDate: BaseDate, $endDate: BaseDate,
-             $dateType: DateTypes, $boundingBox: [Float!], $statusName: String,
-             $sortField: AlertSortField, $sortDirection: SortDirection) {
-  alerts(page: $page, limit: $limit, startDate: $startDate, endDate: $endDate,
-         dateType: $dateType, boundingBox: $boundingBox, statusName: $statusName,
-         sortField: $sortField, sortDirection: $sortDirection) {
-    collection { alertCode areaHa detectedAt publishedAt sources geometryWkt }
-    metadata { totalCount }
-  }
-}
-"""
-
-
-def _graphql(consulta, variables, token=None):
-    cabeceras = {"Authorization": f"Bearer {token}"} if token else {}
-    r = requests.post(URL_API, json={"query": consulta, "variables": variables},
-                      headers=cabeceras, timeout=120)
-    if r.status_code == 429:
-        raise RuntimeError("MapBiomas limitó las consultas. Espera unos minutos.")
-    try:
-        cuerpo = r.json()
-    except ValueError:
-        raise RuntimeError(f"MapBiomas respondió algo inesperado (HTTP {r.status_code}).")
-    if cuerpo.get("errors"):
-        raise RuntimeError("MapBiomas: " + "; ".join(
-            e.get("message", "error sin detalle") for e in cuerpo["errors"]))
-    r.raise_for_status()
-    return cuerpo.get("data") or {}
-
-
-def iniciar_sesion(email, password) -> str:
-    token = (_graphql(_LOGIN, {"email": email, "password": password})
-             .get("signIn") or {}).get("token")
-    if not token:
-        raise RuntimeError("No se pudo iniciar sesión: revisa correo y contraseña.")
-    return token
-
-
-def _alertas_periodo(token, caja, desde, hasta):
-    """Todas las alertas publicadas en el rectángulo; falla si llega incompleto."""
-    alertas, total, pagina = {}, None, 1
-    while total is None or len(alertas) < total:
-        data = _graphql(_ALERTAS, {
-            "page": pagina, "limit": _POR_PAGINA,
-            "startDate": desde, "endDate": hasta, "dateType": "DetectedAt",
-            "boundingBox": caja, "statusName": "published",
-            "sortField": "ALERT_CODE", "sortDirection": "ASC",
-        }, token).get("alerts") or {}
-        total = int((data.get("metadata") or {}).get("totalCount") or 0)
-        antes = len(alertas)
-        for a in data.get("collection") or []:
-            alertas[a["alertCode"]] = a
-        if len(alertas) == antes:
-            break
-        pagina += 1
-    if len(alertas) < total:
-        raise RuntimeError(f"Descarga incompleta ({len(alertas)} de {total} alertas). "
-                           "Vuelve a consultar.")
-    return list(alertas.values())
-
-
-def descargar_alertas(token, caja, hasta=None, avance=None):
-    """caja = [oeste, sur, este, norte] en grados. Consulta año por año desde 2020."""
-    hasta = hasta or date.today()
-    anios = range(ANIO_INICIAL, hasta.year + 1)
-    alertas = {}
-    for i, anio in enumerate(anios):
-        fin = min(date(anio, 12, 31), hasta)
-        for a in _alertas_periodo(token, caja, f"{anio}-01-01", fin.isoformat()):
-            alertas[a["alertCode"]] = a
-        if avance:
-            avance((i + 1) / len(anios), anio)
-    return list(alertas.values())
-
-
-VECTORES = {"livestock_farming": "Pecuario", "agriculture": "Agrícola",
-            "farming": "Agropecuario", "mining": "Minería"}
+VECTORES = {"livestock_farming": "Ganadería", "agriculture": "Agricultura",
+            "farming": "Agricultura y ganadería", "mining": "Minería"}
 
 
 def cruzar(alertas, unidades):
@@ -137,7 +44,7 @@ def cruzar(alertas, unidades):
                     "Área en la unidad (ha)": round(dentro, 4),
                     "Área total alerta (ha)": a.get("areaHa"),
                     "Fuentes": ", ".join(a.get("sources") or []),
-                    "Vector de presión": VECTORES.get(a.get("vector"), a.get("vector") or "Sin dato"),
+                    "Causa": VECTORES.get(a.get("vector"), a.get("vector") or "Sin dato"),
                 })
         resumen.append({"Escala": escala, "Unidad": nombre,
                         "Área de la unidad (ha)": round(unidad.area / 10_000, 2),
@@ -155,3 +62,99 @@ def cruzar(alertas, unidades):
 def caja_envolvente(unidades):
     """[oeste, sur, este, norte] que cubre todas las unidades."""
     return list(unary_union([g.envelope for _, g in unidades.values()]).bounds)
+
+
+def numero(x, dec=1):
+    """1234.5 → '1.234,5'."""
+    return f"{x:,.{dec}f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+def por_vector(detalle):
+    if detalle.empty:
+        return pd.DataFrame()
+    t = (detalle.groupby(["Escala", "Unidad", "Causa"], sort=False)
+         .agg(**{"Alertas": ("Código alerta", "size"),
+                 "Hectáreas perdidas": ("Área en la unidad (ha)", "sum")}).reset_index())
+    t["% de lo perdido"] = (100 * t["Hectáreas perdidas"]
+                       / t.groupby("Escala")["Hectáreas perdidas"].transform("sum")).round(1)
+    orden = {e: i for i, e in enumerate(resumen_orden)}
+    t["_o"] = t["Escala"].map(orden)
+    t = t.sort_values(["_o", "Hectáreas perdidas"], ascending=[True, False]).drop(columns="_o")
+    t["Hectáreas perdidas"] = t["Hectáreas perdidas"].round(2)
+    return t.reset_index(drop=True)
+
+
+resumen_orden = ["Polígono del KMZ", "Municipio", "Subzona hidrográfica", "Zona hidrográfica"]
+
+
+def tabla_principal(resumen, vectores):
+    """Una fila por unidad: cuánto se perdió y cuál fue la causa principal."""
+    filas = []
+    for r in resumen.to_dict("records"):
+        if r["Escala"] not in RANGOS:
+            continue
+        causa, parte = "Sin alertas", "—"
+        if r["Alertas"]:
+            top = vectores[vectores["Escala"] == r["Escala"]].iloc[0]
+            causa = top["Causa"]
+            parte = (f"{numero(top['% de lo perdido'], 0)} % "
+                     f"({numero(top['Hectáreas perdidas'])} ha)")
+        filas.append({"Dónde": f"{r['Escala']}: {r['Unidad']}",
+                      "Rango del plan": RANGOS[r["Escala"]],
+                      "Vegetación natural perdida (ha)": r["Pérdida en alertas (ha)"],
+                      "Principal causa": causa,
+                      "Cuánto se perdió por esa causa": parte})
+    return pd.DataFrame(filas)
+
+
+def redactar(resumen, detalle, vectores):
+    """Párrafos listos para pegar en el plan."""
+    nombres = {"Municipio": "Municipio de {}", "Subzona hidrográfica": "Subzona hidrográfica {}",
+               "Zona hidrográfica": "Zona hidrográfica {}"}
+    parrafos = ["La pérdida reciente de vegetación natural se analiza con las alertas de "
+                "MapBiomas Alerta Colombia, que registran cada evento y su causa más probable "
+                "(vector de presión). Los porcentajes indican qué parte de la vegetación natural perdida corresponde a cada causa."]
+    sintesis, concentra_2025 = [], False
+    for r in resumen.to_dict("records"):
+        escala, n = r["Escala"], int(r["Alertas"])
+        if escala not in RANGOS:
+            parrafos.append(
+                f"Área de impacto del proyecto ({numero(r['Área de la unidad (ha)'], 2)} ha): "
+                + ("no se registran alertas." if not n else
+                   f"{n} alerta(s), {numero(r['Pérdida en alertas (ha)'], 2)} ha dentro del polígono."))
+            continue
+        titulo = (f"{nombres[escala].format(r['Unidad'])} "
+                  f"({'Rangos' if 'y' in RANGOS[escala] else 'Rango'} {RANGOS[escala]})")
+        if not n:
+            parrafos.append(f"{titulo}: no se registran alertas.")
+            continue
+        d = detalle[detalle["Escala"] == escala]
+        anios = d.groupby("Año")["Área en la unidad (ha)"].sum()
+        total = anios.sum()
+        concentra_2025 = concentra_2025 or anios.get("2025", 0) > total / 2
+        por_anio = "; ".join(f"{a}, {numero(h)} ha" for a, h in anios.items())
+        causas = vectores[vectores["Escala"] == escala].to_dict("records")
+        frases = [f"{c['Causa'].lower()}, {numero(c['% de lo perdido'], 0)} % "
+                  f"({numero(c['Hectáreas perdidas'])} ha)" for c in causas]
+        texto = (f"{titulo}: las alertas registran {numero(r['Pérdida en alertas (ha)'])} ha de "
+                 f"vegetación natural perdida ({n} alerta{'s' if n != 1 else ''}). "
+                 f"De esa área, la principal causa es {frases[0]}")
+        if frases[1:]:
+            texto += "; le siguen " if len(frases) > 2 else "; le sigue "
+            texto += "; ".join(frases[1:])
+        texto += f". Por año de detección: {por_anio}."
+        if n < 10:
+            texto += " Al ser pocas alertas, los porcentajes dependen de pocos eventos."
+        parrafos.append(texto)
+        sintesis.append(f"en {nombres[escala].format(r['Unidad'])}, {causas[0]['Causa'].lower()} "
+                        f"({numero(causas[0]['% de lo perdido'], 0)} % de lo perdido)")
+    if sintesis:
+        parrafos.append("En síntesis, la principal causa de pérdida de vegetación natural es: " + "; ".join(sintesis) + ".")
+    cierre = ("Las alertas cubren un periodo corto y solo detectan pérdida de vegetación natural "
+              "en parches de 0,1 ha o más: no registran el aprovechamiento de árboles dispersos ni "
+              "reemplazan la tasa de pérdida de cobertura (TPACB).")
+    if concentra_2025:
+        cierre = ("La concentración en 2025 puede deberse en parte a una mayor detección y validación "
+                  "de la plataforma, por lo que no se interpreta como tendencia. ") + cierre
+    parrafos.append(cierre)
+    return parrafos
