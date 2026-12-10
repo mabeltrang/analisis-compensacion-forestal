@@ -1783,6 +1783,14 @@ with st.spinner("Calculando ATC por rango..."):
     except Exception as e:
         st.error(f"❌ Error calculando ATC: {e}"); st.stop()
 
+alertas_plan, alertas_error = None, None
+with st.spinner("Consultando alertas recientes de pérdida de vegetación..."):
+    try:
+        alertas_plan = alertas_ui.consultar(gdf_impacto, ctx)
+    except Exception as e:
+        alertas_error = str(e)
+        st.warning(f"⚠️ No se pudieron consultar las alertas recientes: {e}")
+
 st.success("✅ Procesamiento completo")
 
 # Tasas BAU
@@ -2511,6 +2519,7 @@ with tab5:
             "vedas": vedas, "obligaciones": obligaciones,
             "iniciativas": filas_ini,
             "especies_zona_vida": (titulo_zv, filas_zv),
+            "alertas": alertas_plan,
             "fuentes": [
                 "Origen de las especies: World Checklist of Vascular Plants (WCVP), Royal Botanic Gardens, Kew. https://powo.science.kew.org",
                 "Manual de compensaciones del componente biótico 2026 — Resolución 0305 de 2026, MADS.",
@@ -2583,7 +2592,7 @@ with tab6:
 # TAB 7 — ESPECIES RECOMENDADAS POR ZONA DE VIDA
 # ════════════════════════════════════════════════════════════════════════
 with tab8:
-    alertas_ui.render(gdf_impacto, ctx)
+    alertas_ui.render(alertas_plan, alertas_error)
 
 with tab7:
     _render_tab_especies_zv(zv_auto=_zv_auto, zv_motivo=_zv_motivo, inventario_barra=excel_file)
