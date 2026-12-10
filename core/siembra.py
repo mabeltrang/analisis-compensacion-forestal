@@ -5,7 +5,9 @@ core/siembra.py
 Arma la lista de especies para siembra: catálogo de la zona de vida +
 especies del inventario, quitando exóticas y nombres que solo llegan a género.
 """
+import os
 import re
+from functools import lru_cache
 
 import pandas as pd
 
@@ -23,6 +25,19 @@ _SIN_IDENTIFICAR = {"nn", "n.n", "n.n.", "indeterminado", "indeterminada",
 
 COLUMNAS = ["Zona de vida", "Nombre científico", "Nombre común", "Familia",
             "Grupo sucesional", "Amenaza (IUCN/Nacional)", "Origen"]
+
+
+@lru_cache(maxsize=1)
+def _origen_colombia() -> dict:
+    """
+    {nombre: 'nativa' | 'introducida'} para las especies registradas en Colombia,
+    según la World Checklist of Vascular Plants (WCVP), Royal Botanic Gardens,
+    Kew (la base de POWO). Incluye sinónimos.
+    """
+    ruta = os.path.join(os.path.dirname(__file__), "..", "config",
+                        "origen_colombia_wcvp.csv")
+    df = pd.read_csv(ruta)
+    return dict(zip(df["nombre"], df["origen"]))
 
 
 def solo_hasta_genero(nombre) -> bool:
@@ -96,7 +111,7 @@ def armar_lista_siembra(catalogo, zona_nombre, inventario, amenaza_de,
     Origen:
       <tipo de bosque>           -> viene del catálogo de esa zona de vida
       Inventario                 -> está en el inventario (aunque también esté en el catálogo)
-      Inventario (por confirmar) -> no está en el catálogo ni en las exóticas
+      Inventario (por confirmar) -> no aparece registrada en Colombia (catálogo y WCVP)
       Inventario (exótica)       -> solo si se desactiva el filtro de exóticas
     """
     base = catalogo if zona_nombre is None else catalogo[catalogo["Zona de vida"] == zona_nombre]
@@ -119,7 +134,10 @@ def armar_lista_siembra(catalogo, zona_nombre, inventario, amenaza_de,
         for _, r in inventario.iterrows():
             nombre, clave = r["nombre"], _binomio(r["nombre"])
             genero_solo = solo_hasta_genero(nombre)
-            exotica = es_no_apta_colombia(clave)
+            wcvp = None if genero_solo else _origen_colombia().get(clave)
+            # El catálogo curado y la lista de exóticas mandan sobre WCVP
+            exotica = es_no_apta_colombia(clave) or (
+                wcvp == "introducida" and clave not in en_catalogo)
 
             if exotica and excluir_exoticas:
                 motivo = "Exótica"
@@ -134,7 +152,8 @@ def armar_lista_siembra(catalogo, zona_nombre, inventario, amenaza_de,
                 continue
 
             ref = None if genero_solo else en_catalogo.get(clave)
-            origen = ("Inventario (exótica)" if exotica else "Inventario" if ref is not None
+            nativa = ref is not None or wcvp == "nativa"
+            origen = ("Inventario (exótica)" if exotica else "Inventario" if nativa
                       else "Inventario (por confirmar)")
             if not motivo and origen == "Inventario (por confirmar)" and excluir_por_confirmar:
                 motivo = "Origen por confirmar"

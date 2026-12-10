@@ -1594,9 +1594,8 @@ def _render_tab_especies_zv(key_suffix="", zv_auto=None, zv_motivo="", inventari
     ])
     if (lista["Origen"] == "Inventario (por confirmar)").any():
         st.warning(
-            "Las especies **por confirmar** vienen del inventario y no están en el catálogo "
-            "ni en la lista de exóticas. Revisa que sean nativas y aptas para la zona de vida "
-            "antes de proponerlas."
+            "Las especies **por confirmar** no aparecen registradas en Colombia ni en el "
+            "catálogo ni en la base de Kew. Revisa primero que el nombre esté bien escrito."
         )
 
     st.markdown(_tabla_especies_zona_vida_html(lista), unsafe_allow_html=True)
@@ -1610,7 +1609,8 @@ def _render_tab_especies_zv(key_suffix="", zv_auto=None, zv_motivo="", inventari
         "Catálogo curado a partir de listados regionales (Caribe, Boyacá, "
         "Cundinamarca) y verificado contra IUCN, Catálogo de Plantas de "
         "Colombia y el Libro Rojo de Especies Maderables (Cárdenas & "
-        "Salinas, 2007)."
+        "Salinas, 2007). El origen (nativa o introducida) de las especies del "
+        "inventario se verifica con la World Checklist of Vascular Plants, RBG Kew."
     )
     st.download_button(
         "⬇️ Descargar esta lista (Excel)",
@@ -2486,6 +2486,7 @@ with tab5:
             "iniciativas": filas_ini,
             "especies_zona_vida": (titulo_zv, filas_zv),
             "fuentes": [
+                "Origen de las especies: World Checklist of Vascular Plants (WCVP), Royal Botanic Gardens, Kew. https://powo.science.kew.org",
                 "Manual de compensaciones del componente biótico 2026 — Resolución 0305 de 2026, MADS.",
                 "Categorías de amenaza nacionales: Resolución 0126 de 2024, MADS. CITES: Apéndices vigentes. IUCN: Lista Roja global.",
                 "Tasa de pérdida de cobertura (TPACB): Hansen et al. (2013) Science 342:850-853. https://doi.org/10.1126/science.1244693",
