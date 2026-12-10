@@ -24,7 +24,7 @@ _SIN_IDENTIFICAR = {"nn", "n.n", "n.n.", "indeterminado", "indeterminada",
                     "morfoespecie", "sin"}
 
 COLUMNAS = ["Zona de vida", "Nombre científico", "Nombre común", "Familia",
-            "Grupo sucesional", "Amenaza (IUCN/Nacional)", "Origen"]
+            "Grupo sucesional", "Amenaza (IUCN/Nacional)", "Origen", "Fuente del grupo"]
 
 
 @lru_cache(maxsize=1)
@@ -38,6 +38,27 @@ def _origen_colombia() -> dict:
                         "origen_colombia_wcvp.csv")
     df = pd.read_csv(ruta)
     return dict(zip(df["nombre"], df["origen"]))
+
+
+@lru_cache(maxsize=1)
+def _arboles_colombia() -> dict:
+    """
+    Árboles nativos (config/arboles_colombia.csv): {binomio: fila}. Se puede
+    editar a mano para completar el grupo sucesional o el nombre común; acepta
+    el CSV guardado desde Excel (separado por coma o punto y coma).
+    """
+    ruta = os.path.join(os.path.dirname(__file__), "..", "config",
+                        "arboles_colombia.csv")
+    try:
+        df = pd.read_csv(ruta, sep=None, engine="python", encoding="utf-8-sig")
+    except UnicodeDecodeError:
+        df = pd.read_csv(ruta, sep=None, engine="python", encoding="latin-1")
+    indice = {}
+    for fila in df.fillna("").to_dict("records"):
+        otros = [n for n in str(fila["Otros nombres"]).split(";") if n.strip()]
+        for nombre in [fila["Nombre científico"], *otros]:
+            indice[_binomio(nombre)] = fila
+    return indice
 
 
 def solo_hasta_genero(nombre) -> bool:
@@ -125,6 +146,7 @@ def armar_lista_siembra(catalogo, zona_nombre, inventario, amenaza_de,
             continue
         fila = {c: r.get(c, "") for c in COLUMNAS}
         fila["Origen"] = r["Zona de vida"]
+        fila["Fuente del grupo"] = "Catálogo de la app" if r["Grupo sucesional"] else ""
         claves_base.setdefault(_binomio(nombre), []).append(len(filas))
         filas.append(fila)
 
@@ -162,14 +184,25 @@ def armar_lista_siembra(catalogo, zona_nombre, inventario, amenaza_de,
                                   "Viene de": "Inventario"})
                 continue
 
+            base_arbol = {} if genero_solo else _arboles_colombia().get(clave, {})
+            catalogo_sp = {} if ref is None else ref
+
+            def _dato(columna):
+                return catalogo_sp.get(columna, "") or base_arbol.get(columna, "")
+
+            grupo = _dato("Grupo sucesional")
+            fuente = ("" if not grupo
+                      else "Catálogo de la app" if catalogo_sp.get("Grupo sucesional", "")
+                      else base_arbol.get("Fuente del grupo", ""))
             filas.append({
                 "Zona de vida": zona_nombre or "Sin zona asignada",
                 "Nombre científico": nombre,
-                "Nombre común": r["comun"] or (ref["Nombre común"] if ref is not None else ""),
-                "Familia": r["familia"] or (ref["Familia"] if ref is not None else ""),
-                "Grupo sucesional": ref["Grupo sucesional"] if ref is not None else "",
+                "Nombre común": r["comun"] or _dato("Nombre común"),
+                "Familia": r["familia"] or _dato("Familia"),
+                "Grupo sucesional": grupo,
                 "Amenaza (IUCN/Nacional)": amenaza_de(nombre),
                 "Origen": origen,
+                "Fuente del grupo": fuente,
             })
 
     return (pd.DataFrame(filas, columns=COLUMNAS),

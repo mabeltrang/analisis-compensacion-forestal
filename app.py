@@ -1508,7 +1508,7 @@ def _build_excel_especies_zv(df):
             "Nombre científico": 24, "Nombre común": 22,
             "Familia": 18, "Grupo sucesional": 16,
             "Amenaza (IUCN/Nacional)": 14, "Origen en Colombia": 14,
-            "Observaciones": 55, "Origen": 34,
+            "Observaciones": 55, "Origen": 34, "Fuente del grupo": 70,
         }
         for i, h in enumerate(headers, start=1):
             ws.column_dimensions[get_column_letter(i)].width = widths.get(h, 18)

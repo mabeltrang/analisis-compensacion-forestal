@@ -1,15 +1,20 @@
 CAMBIOS PARA analisis-compensacion-forestal (especies para siembra)
 
-Sube estos 5 archivos a GitHub respetando las carpetas:
+Sube estos 6 archivos a GitHub respetando las carpetas:
 
   app.py                        -> raíz (reemplaza)
   core/siembra.py               -> carpeta core (NUEVO)
   core/exportar_excel.py        -> carpeta core (reemplaza)
   config/especies_no_nativas.py -> carpeta config (reemplaza)
   config/origen_colombia_wcvp.csv -> carpeta config (NUEVO)
+  config/arboles_colombia.csv     -> carpeta config (NUEVO)
 
-Sube los 5 juntos: app.py necesita core/siembra.py para abrir.
+Sube los 6 juntos: app.py necesita core/siembra.py para abrir.
 
 Para agregar una exótica nueva, edita config/especies_no_nativas.py y añade
 el nombre en minúsculas dentro de INTRODUCIDAS_EN_COLOMBIA, por ejemplo:
     "tamarindus indica",
+
+Para completar un grupo sucesional, edita config/arboles_colombia.csv
+(columnas "Grupo sucesional" y "Fuente del grupo"). Usa: Pionera, Secundaria,
+Secundaria tardía o Tardía.
