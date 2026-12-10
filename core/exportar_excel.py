@@ -499,13 +499,14 @@ def build_excel(datos):
 
     # ── 9. Especies para compensación (Tabla 14) ─────────────────────────────
     titulo_zv, filas_zv = datos["especies_zona_vida"]
-    hz_ = Hoja(wb, "Especies compensación", "Especies nativas para la compensación", sub, [30, 30, 22, 18, 20, 16])
+    hz_ = Hoja(wb, "Especies compensación", "Especies para la compensación", sub, [30, 30, 22, 18, 20, 16, 34])
     if filas_zv:
         hz_.tabla(
             f"Tabla 14. Especies seleccionadas para compensación — {titulo_zv}",
             ["Zona de vida", "Nombre científico", "Nombre común", "Familia", "Grupo sucesional",
-             "Amenaza (IUCN / Nacional)"],
-            [[e["zona"], e["nombre"], e["comun"], e["familia"], e["grupo"], e["amenaza"]] for e in filas_zv],
+             "Amenaza (IUCN / Nacional)", "Origen"],
+            [[e["zona"], e["nombre"], e["comun"], e["familia"], e["grupo"], e["amenaza"],
+              e.get("origen", "")] for e in filas_zv],
             colorear={5},
         )
         hz_.ws.freeze_panes = "C4"

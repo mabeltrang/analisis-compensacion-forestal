@@ -38,11 +38,23 @@ INTRODUCIDAS_EN_COLOMBIA = {
     "melia azedarach",
     "mangifera indica",
     "syzygium jambos",
+    # Frecuentes en inventarios (frutales, ornamentales y cercas vivas)
+    "tamarindus indica", "moringa oleifera", "delonix regia",
+    "calotropis procera", "cocos nucifera", "elaeis guineensis",
+    "phoenix dactylifera", "roystonea regia", "artocarpus altilis",
+    "artocarpus heterophyllus", "ficus benjamina", "ficus elastica",
+    "cassia fistula", "albizia lebbeck", "ricinus communis",
+    "syzygium cumini", "syzygium malaccense", "nerium oleander",
+    "eriobotrya japonica", "morus alba", "averrhoa carambola",
+    "hibiscus rosa-sinensis", "lagerstroemia speciosa", "bauhinia variegata",
+    "bauhinia purpurea", "kigelia africana", "magnolia grandiflora",
+    "salix babylonica", "tithonia diversifolia",
 }
 
 GENEROS_EXOTICOS = {
     "eucalyptus", "pinus", "cupressus", "casuarina", "grevillea", "tectona",
     "gmelina", "azadirachta", "ulex", "ligustrum", "pittosporum",
+    "citrus", "musa", "coffea", "callistemon", "bambusa", "swinglea",
 }
 
 

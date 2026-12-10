@@ -25,6 +25,8 @@ from core.atc import (
 from config import settings
 from config.ecosistemas_k import ECOSISTEMAS_K, k_por_ecosistema, DEFAULT_ECOSISTEMA
 from config.generos_alta_amenaza import es_genero_alta_amenaza
+from config.zonas_vida import detectar_zona_vida, ZONAS_VIDA
+from core.siembra import leer_especies_inventario, armar_lista_siembra
 
 # ══════════════════════════════════════════════════════════════════════════════
 # CONFIG Y ESTILOS
@@ -609,6 +611,24 @@ def _cargar_indices_amenaza():
 _SEVERIDAD_AMENAZA = {"CR": 5, "EN": 4, "VU": 3, "NT": 2, "LC": 1, "DD": 0.5, "No aplica (NA)": 0}
 
 
+def _amenaza_max(nombre_cientifico):
+    """Categoría más severa entre MADS e IUCN."""
+    mads_idx, _cites_idx, iucn_idx, _mg, _cg = _cargar_indices_amenaza()
+    key = _norm_app(nombre_cientifico)
+    mads_cat = "No aplica (NA)"
+    if key in mads_idx.index:
+        row = mads_idx.loc[key]
+        if isinstance(row, pd.DataFrame): row = row.iloc[0]
+        mads_cat = str(row.get("Categoría de amenaza", "")).strip() or "No aplica (NA)"
+    iucn_cat = "No aplica (NA)"
+    if key in iucn_idx.index:
+        row = iucn_idx.loc[key]
+        if isinstance(row, pd.DataFrame): row = row.iloc[0]
+        full = str(row.get("redlistCategory", "")).strip()
+        iucn_cat = _IUCN_ABBR.get(full, full) or "No aplica (NA)"
+    return max([mads_cat, iucn_cat], key=lambda c: _SEVERIDAD_AMENAZA.get(c, 0))
+
+
 @st.cache_data(show_spinner=False)
 def _cargar_especies_por_zona_vida():
     """Catálogo de especies nativas recomendadas por zona de vida (Holdridge),
@@ -643,24 +663,7 @@ def _cargar_especies_por_zona_vida():
         df = df.iloc[0:0]
     df = df[~df["Nombre científico"].apply(es_no_apta_colombia)].reset_index(drop=True)
 
-    mads_idx, _cites_idx, iucn_idx, _mg, _cg = _cargar_indices_amenaza()
-
-    def _amenaza_repo(nombre_cientifico):
-        key = _norm_app(nombre_cientifico)
-        mads_cat = "No aplica (NA)"
-        if key in mads_idx.index:
-            row = mads_idx.loc[key]
-            if isinstance(row, pd.DataFrame): row = row.iloc[0]
-            mads_cat = str(row.get("Categoría de amenaza", "")).strip() or "No aplica (NA)"
-        iucn_cat = "No aplica (NA)"
-        if key in iucn_idx.index:
-            row = iucn_idx.loc[key]
-            if isinstance(row, pd.DataFrame): row = row.iloc[0]
-            full = str(row.get("redlistCategory", "")).strip()
-            iucn_cat = _IUCN_ABBR.get(full, full) or "No aplica (NA)"
-        return max([mads_cat, iucn_cat], key=lambda c: _SEVERIDAD_AMENAZA.get(c, 0))
-
-    df["Amenaza (IUCN/Nacional)"] = df["Nombre científico"].apply(_amenaza_repo)
+    df["Amenaza (IUCN/Nacional)"] = df["Nombre científico"].apply(_amenaza_max)
     return df  # celdas vacías ya vinieron limpiadas por el fillna("") de arriba
 
 
@@ -1013,7 +1016,7 @@ def _tabla_especies_zona_vida_html(df):
 
     headers = (["Zona de vida"] if incluir_zona else []) + [
         "Nombre científico", "Nombre común", "Tipo de crecimiento", "Amenaza"
-    ]
+    ] + (["Origen"] if "Origen" in df.columns else [])
 
     thead = "<tr>" + "".join(f"<th>{h}</th>" for h in headers) + "</tr>"
 
@@ -1026,6 +1029,8 @@ def _tabla_especies_zona_vida_html(df):
         cells.append(f"<td>{r['Nombre común']}</td>")
         cells.append(f"<td>{_badge_grupo_html(r['Grupo sucesional'])}</td>")
         cells.append(f"<td>{_badge_html(r['Amenaza (IUCN/Nacional)'])}</td>")
+        if "Origen" in df.columns:
+            cells.append(f"<td>{r['Origen']}</td>")
         rows_html.append("<tr>" + "".join(cells) + "</tr>")
 
     return (
@@ -1476,14 +1481,156 @@ def _render_tab_consulta_vedas(key_suffix="", todas_vedas=None, car_proyecto="")
             st.markdown("---")
 
 
+def _build_excel_especies_zv(df):
+    buf_zv = io.BytesIO()
+    with pd.ExcelWriter(buf_zv, engine="openpyxl") as writer:
+        df.to_excel(writer, sheet_name="Especies", index=False)
+        ws = writer.sheets["Especies"]
+        headers = list(df.columns)
+        header_fill = PatternFill("solid", fgColor="2E7D32")
+        for c, h in enumerate(headers, start=1):
+            cell = ws.cell(row=1, column=c)
+            cell.font = Font(bold=True, color="FFFFFF")
+            cell.fill = header_fill
+            cell.alignment = Alignment(horizontal="center", wrap_text=True)
+        amenaza_fill = {
+            "CR": PatternFill("solid", fgColor="C0392B"),
+            "EN": PatternFill("solid", fgColor="E67E22"),
+            "VU": PatternFill("solid", fgColor="F1C40F"),
+        }
+        col_amenaza = headers.index("Amenaza (IUCN/Nacional)") + 1
+        for r in range(2, ws.max_row + 1):
+            amz = ws.cell(row=r, column=col_amenaza).value
+            if amz in amenaza_fill:
+                ws.cell(row=r, column=col_amenaza).fill = amenaza_fill[amz]
+        widths = {
+            "Código zona de vida": 14, "Zona de vida": 28,
+            "Nombre científico": 24, "Nombre común": 22,
+            "Familia": 18, "Grupo sucesional": 16,
+            "Amenaza (IUCN/Nacional)": 14, "Origen en Colombia": 14,
+            "Observaciones": 55, "Origen": 34,
+        }
+        for i, h in enumerate(headers, start=1):
+            ws.column_dimensions[get_column_letter(i)].width = widths.get(h, 18)
+        ws.freeze_panes = "A2"
+        ws.auto_filter.ref = ws.dimensions
+    buf_zv.seek(0)
+    return buf_zv.getvalue()
+
+
+def _lista_siembra(archivo_barra=None, key_suffix=""):
+    """Lista de siembra según lo elegido en la pestaña de zona de vida.
+    Se lee de session_state para que Exportar use exactamente lo mismo."""
+    ss = st.session_state
+    catalogo = _cargar_especies_por_zona_vida()
+    zona = ss.get(f"zona_vida_sel_key{key_suffix}")
+    archivo = ss.get(f"zv_inventario{key_suffix}")
+    if archivo is None and ss.get(f"zv_usar_barra{key_suffix}"):
+        archivo = archivo_barra
+
+    inv, error = None, None
+    if archivo is not None:
+        try:
+            inv = leer_especies_inventario(io.BytesIO(archivo.getvalue()))
+        except Exception as e:
+            error = str(e)
+
+    lista, excluidas = armar_lista_siembra(
+        catalogo, ZONAS_VIDA[zona] if zona else None, inv, _amenaza_max,
+        excluir_exoticas=ss.get(f"zv_sin_exoticas{key_suffix}", True),
+        excluir_genero=ss.get(f"zv_sin_genero{key_suffix}", True),
+        excluir_por_confirmar=ss.get(f"zv_sin_confirmar{key_suffix}", False),
+    )
+    quitar = ss.get(f"zv_quitar{key_suffix}", [])
+    lista = lista[~lista["Nombre científico"].isin(quitar)].reset_index(drop=True)
+    return lista, excluidas, error
+
+
+def _render_tab_especies_zv(key_suffix="", zv_auto=None, zv_motivo="", inventario_barra=None):
+    _section("Especies para siembra por Zona de Vida", "🌳")
+
+    if _cargar_especies_por_zona_vida().empty:
+        st.warning("No se encontró config/especies_por_zona_vida.csv.")
+        return
+
+    zona = st.selectbox(
+        "1. Zona de vida",
+        options=[None] + list(ZONAS_VIDA.keys()),
+        format_func=lambda c: "— todas —" if c is None else f"{c} — {ZONAS_VIDA[c]}",
+        key=f"zona_vida_sel_key{key_suffix}",
+    )
+    if zv_auto and zv_auto != zona:
+        st.caption(f"💡 Sugerencia automática (según bioma y elevación): **{zv_auto}** — {ZONAS_VIDA[zv_auto]}")
+    elif zv_motivo and not zv_auto:
+        st.caption(f"ℹ️ {zv_motivo}")
+
+    st.file_uploader(
+        "2. Inventario para complementar la lista (opcional, Excel)",
+        type=["xlsx", "xls"], key=f"zv_inventario{key_suffix}",
+    )
+    if inventario_barra is not None:
+        st.checkbox("Usar el inventario que ya cargué en la barra lateral",
+                    key=f"zv_usar_barra{key_suffix}")
+
+    c1, c2, c3 = st.columns(3)
+    c1.checkbox("Excluir exóticas", value=True, key=f"zv_sin_exoticas{key_suffix}")
+    c2.checkbox("Quitar las que solo llegan a género", value=True, key=f"zv_sin_genero{key_suffix}")
+    c3.checkbox("Quitar las del inventario por confirmar", value=False, key=f"zv_sin_confirmar{key_suffix}")
+
+    lista, excluidas, error = _lista_siembra(inventario_barra, key_suffix)
+    if error:
+        st.error(f"No pude leer el inventario: {error}")
+
+    quitar = st.session_state.get(f"zv_quitar{key_suffix}", [])
+    opciones = sorted(set(lista["Nombre científico"]) | set(quitar))
+    st.multiselect("Quitar además estas especies", options=opciones,
+                   key=f"zv_quitar{key_suffix}")
+
+    _metric_row([
+        ("Especies listadas", len(lista)),
+        ("Del inventario", int(lista["Origen"].str.startswith("Inventario").sum())),
+        ("Por confirmar", int((lista["Origen"] == "Inventario (por confirmar)").sum())),
+        ("Excluidas", len(excluidas)),
+    ])
+    if (lista["Origen"] == "Inventario (por confirmar)").any():
+        st.warning(
+            "Las especies **por confirmar** vienen del inventario y no están en el catálogo "
+            "ni en la lista de exóticas. Revisa que sean nativas y aptas para la zona de vida "
+            "antes de proponerlas."
+        )
+
+    st.markdown(_tabla_especies_zona_vida_html(lista), unsafe_allow_html=True)
+    st.caption("**Tipo de crecimiento:** ST = Secundaria tardía.")
+
+    if not excluidas.empty:
+        with st.expander(f"Ver especies excluidas ({len(excluidas)})"):
+            st.dataframe(excluidas, hide_index=True)
+
+    st.caption(
+        "Catálogo curado a partir de listados regionales (Caribe, Boyacá, "
+        "Cundinamarca) y verificado contra IUCN, Catálogo de Plantas de "
+        "Colombia y el Libro Rojo de Especies Maderables (Cárdenas & "
+        "Salinas, 2007)."
+    )
+    st.download_button(
+        "⬇️ Descargar esta lista (Excel)",
+        data=_build_excel_especies_zv(lista),
+        file_name=f"especies_siembra_{zona or 'todas_zonas'}.xlsx",
+        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        key=f"btn_descarga_especies_zv{key_suffix}",
+    )
+
+
 # ══════════════════════════════════════════════════════════════════════════════
 # PANTALLA DE BIENVENIDA
 # ══════════════════════════════════════════════════════════════════════════════
 if not impacto_file or not excel_file:
-    _tab_welcome = st.tabs(["🔍 Consulta y Vedas", "ℹ️ Cómo usar"])
+    _tab_welcome = st.tabs(["🔍 Consulta y Vedas", "🌿 Especies por zona de vida", "ℹ️ Cómo usar"])
     with _tab_welcome[0]:
         _render_tab_consulta_vedas(key_suffix="_bienvenida", todas_vedas=None, car_proyecto=car_proyecto)
     with _tab_welcome[1]:
+        _render_tab_especies_zv(key_suffix="_bienvenida", inventario_barra=excel_file)
+    with _tab_welcome[2]:
         st.markdown("### ¿Qué calcula esta app?")
         col1, col2, col3 = st.columns(3)
         with col1:
@@ -1685,8 +1832,6 @@ TASA_BAU    = tasa_bau
 # Reutiliza el mismo bioma_principal ya calculado arriba, más la elevación
 # media (SRTM) del polígono de impacto, para sugerir de qué fila de
 # config/especies_por_zona_vida.csv sacar las especies recomendadas.
-from config.zonas_vida import detectar_zona_vida, ZONAS_VIDA
-
 _elev_ctx = ctx.get('elevacion_media_m')
 _zv_auto, _zv_motivo = detectar_zona_vida(_bioma_ctx, _elev_ctx)
 # El menú para elegir zona de vida vive en la pestaña "Especies Zona de
@@ -2312,16 +2457,13 @@ with tab5:
             df_ini = iniciativas.deduplicar_iniciativas(st.session_state[key_ini])
             filas_ini = df_ini.fillna("").to_dict("records") if df_ini is not None and len(df_ini) else []
 
-        df_zv = _cargar_especies_por_zona_vida()
+        df_zv = _lista_siembra(excel_file)[0]
         zv_sel = st.session_state.get("zona_vida_sel_key")
-        if not df_zv.empty and zv_sel:
-            df_zv = df_zv[df_zv["Zona de vida"] == ZONAS_VIDA[zv_sel]]
-            titulo_zv = ZONAS_VIDA[zv_sel]
-        else:
-            titulo_zv = "todas las zonas de vida"
+        titulo_zv = ZONAS_VIDA[zv_sel] if zv_sel else "todas las zonas de vida"
         filas_zv = [{"zona": r["Zona de vida"], "nombre": r["Nombre científico"], "comun": r["Nombre común"],
-                     "familia": r.get("Familia", ""), "grupo": r.get("Grupo sucesional", ""),
-                     "amenaza": r.get("Amenaza (IUCN/Nacional)", "")} for _, r in df_zv.iterrows()]
+                     "familia": r["Familia"], "grupo": r["Grupo sucesional"],
+                     "amenaza": r["Amenaza (IUCN/Nacional)"],
+                     "origen": r["Origen"]} for _, r in df_zv.iterrows()]
 
         import math as _m
         return {
@@ -2414,111 +2556,4 @@ with tab6:
 # TAB 7 — ESPECIES RECOMENDADAS POR ZONA DE VIDA
 # ════════════════════════════════════════════════════════════════════════
 with tab7:
-    _section("Especies Nativas por Zona de Vida", "🌳")
-
-    df_zv_full = _cargar_especies_por_zona_vida()
-
-    if df_zv_full.empty:
-        st.warning("No se encontró config/especies_por_zona_vida.csv.")
-    else:
-        _opciones_zv = [None] + list(ZONAS_VIDA.keys())
-        zona_vida_sel = st.selectbox(
-            "Zona de vida (opcional)",
-            options=_opciones_zv,
-            format_func=lambda c: "— sin filtrar —" if c is None else c,
-            index=0,
-            key="zona_vida_sel_key",
-        )
-
-        if zona_vida_sel:
-            st.caption(f"{zona_vida_sel} — {ZONAS_VIDA[zona_vida_sel]}")
-
-        if _zv_auto and _zv_auto != zona_vida_sel:
-            st.caption(f"💡 Sugerencia automática (según bioma y elevación): **{_zv_auto}** — {ZONAS_VIDA[_zv_auto]}")
-        elif not _zv_auto:
-            st.caption(f"ℹ️ {_zv_motivo}")
-
-        if zona_vida_sel:
-            st.info(
-                f"Mostrando especies para **{zona_vida_sel} — {ZONAS_VIDA[zona_vida_sel]}**. "
-                f"Esta es también la tabla que se incluirá en el Excel descargable "
-                f"(pestaña Exportar)."
-            )
-            df_zv_show = df_zv_full[df_zv_full["Zona de vida"] == ZONAS_VIDA[zona_vida_sel]]
-        else:
-            st.info(
-                "No has seleccionado una zona de vida (es opcional) — se muestran "
-                "**todas**. Elige una arriba para filtrar la tabla y el Excel descargable."
-            )
-            df_zv_show = df_zv_full
-
-        _n_amenazadas = df_zv_show["Amenaza (IUCN/Nacional)"].isin(["VU", "EN", "CR"]).sum()
-        _n_pioneras = (df_zv_show["Grupo sucesional"] == "Pionera").sum()
-        _metric_row([
-            ("Especies listadas", len(df_zv_show)),
-            ("Con categoría de amenaza", _n_amenazadas),
-            ("Pioneras", _n_pioneras),
-        ])
-
-        st.markdown(_tabla_especies_zona_vida_html(df_zv_show), unsafe_allow_html=True)
-        st.caption(
-            "**Tipo de crecimiento:** ST = Secundaria tardía. "
-            "Pasa el cursor sobre la sigla para ver el nombre completo."
-        )
-
-        st.caption(
-            "Catálogo curado a partir de listados regionales (Caribe, Boyacá, "
-            "Cundinamarca) y verificado contra IUCN, Catálogo de Plantas de "
-            "Colombia y el Libro Rojo de Especies Maderables (Cárdenas & "
-            "Salinas, 2007)."
-        )
-
-        # ── Descarga independiente de esta tabla ya filtrada ───────────
-        # Aparte del Excel grande de la pestaña "Exportar" (que agrupa todo
-        # el proyecto), esta descarga solo trae la tabla de especies tal
-        # como se ve aquí — con el filtro de zona de vida que elegiste
-        # arriba, sin necesidad de pasar por la pestaña Exportar.
-        def _build_excel_especies_zv(df, zona_codigo):
-            buf_zv = io.BytesIO()
-            with pd.ExcelWriter(buf_zv, engine="openpyxl") as writer:
-                df.to_excel(writer, sheet_name="Especies", index=False)
-                ws = writer.sheets["Especies"]
-                headers = list(df.columns)
-                header_fill = PatternFill("solid", fgColor="2E7D32")
-                for c, h in enumerate(headers, start=1):
-                    cell = ws.cell(row=1, column=c)
-                    cell.font = Font(bold=True, color="FFFFFF")
-                    cell.fill = header_fill
-                    cell.alignment = Alignment(horizontal="center", wrap_text=True)
-                amenaza_fill = {
-                    "CR": PatternFill("solid", fgColor="C0392B"),
-                    "EN": PatternFill("solid", fgColor="E67E22"),
-                    "VU": PatternFill("solid", fgColor="F1C40F"),
-                }
-                col_amenaza = headers.index("Amenaza (IUCN/Nacional)") + 1
-                for r in range(2, ws.max_row + 1):
-                    amz = ws.cell(row=r, column=col_amenaza).value
-                    if amz in amenaza_fill:
-                        ws.cell(row=r, column=col_amenaza).fill = amenaza_fill[amz]
-                widths = {
-                    "Código zona de vida": 14, "Zona de vida": 28,
-                    "Nombre científico": 24, "Nombre común": 22,
-                    "Familia": 18, "Grupo sucesional": 16,
-                    "Amenaza (IUCN/Nacional)": 14, "Origen en Colombia": 14,
-                    "Observaciones": 55,
-                }
-                for i, h in enumerate(headers, start=1):
-                    ws.column_dimensions[get_column_letter(i)].width = widths.get(h, 18)
-                ws.freeze_panes = "A2"
-                ws.auto_filter.ref = ws.dimensions
-            buf_zv.seek(0)
-            return buf_zv.getvalue()
-
-        _nombre_zv = zona_vida_sel if zona_vida_sel else "todas_zonas"
-        st.download_button(
-            "⬇️ Descargar esta tabla de especies (Excel)",
-            data=_build_excel_especies_zv(df_zv_show, zona_vida_sel),
-            file_name=f"especies_compensacion_{_nombre_zv}.xlsx",
-            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            key="btn_descarga_especies_zv",
-        )
+    _render_tab_especies_zv(zv_auto=_zv_auto, zv_motivo=_zv_motivo, inventario_barra=excel_file)
