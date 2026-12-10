@@ -103,6 +103,10 @@ def descargar_alertas(token, caja, hasta=None, avance=None):
     return list(alertas.values())
 
 
+VECTORES = {"livestock_farming": "Pecuario", "agriculture": "Agrícola",
+            "farming": "Agropecuario", "mining": "Minería"}
+
+
 def cruzar(alertas, unidades):
     """
     unidades: {escala: (nombre, geometría shapely en EPSG:4326)}
@@ -133,6 +137,7 @@ def cruzar(alertas, unidades):
                     "Área en la unidad (ha)": round(dentro, 4),
                     "Área total alerta (ha)": a.get("areaHa"),
                     "Fuentes": ", ".join(a.get("sources") or []),
+                    "Vector de presión": VECTORES.get(a.get("vector"), a.get("vector") or "Sin dato"),
                 })
         resumen.append({"Escala": escala, "Unidad": nombre,
                         "Área de la unidad (ha)": round(unidad.area / 10_000, 2),

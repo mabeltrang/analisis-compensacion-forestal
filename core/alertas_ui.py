@@ -76,6 +76,7 @@ def _a_alertas(gdf, caja):
             "alertCode": r["codealerta"], "detectedAt": str(fecha),
             "areaHa": r.get("areaha"), "sources": [str(r.get("fonte") or "")],
             "geometryWkt": r["geometry"].wkt,
+            "vector": r.get("vpressao") if isinstance(r.get("vpressao"), str) else "",
         })
     return alertas
 
@@ -150,6 +151,17 @@ def render(gdf_impacto, ctx):
     _, fecha, (resumen, por_anio, detalle) = guardado
 
     st.dataframe(resumen, hide_index=True, use_container_width=True)
+    por_vector = pd.DataFrame()
+    if not detalle.empty:
+        por_vector = (detalle.groupby(["Escala", "Vector de presión"], sort=False)
+                      .agg(**{"Alertas": ("Código alerta", "size"),
+                              "Hectáreas": ("Área en la unidad (ha)", "sum")})
+                      .round(2).reset_index())
+        por_vector["% del área"] = (
+            100 * por_vector["Hectáreas"]
+            / por_vector.groupby("Escala")["Hectáreas"].transform("sum")).round(1)
+        st.markdown("**Causa más probable (vector de presión)**")
+        st.dataframe(por_vector, hide_index=True, use_container_width=True)
     if not por_anio.empty:
         st.markdown("**Hectáreas por año de detección**")
         st.dataframe(por_anio, hide_index=True, use_container_width=True)
@@ -166,6 +178,7 @@ def render(gdf_impacto, ctx):
     with pd.ExcelWriter(buffer, engine="openpyxl") as libro:
         resumen.to_excel(libro, sheet_name="Resumen", index=False)
         por_anio.to_excel(libro, sheet_name="Por año", index=False)
+        por_vector.to_excel(libro, sheet_name="Por vector", index=False)
         detalle.to_excel(libro, sheet_name="Alertas", index=False)
         pd.DataFrame({"Fuente": [
             "Proyecto MapBiomas Alerta Colombia - Sistema de validación y refinamiento de "
