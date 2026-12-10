@@ -1,0 +1,33 @@
+FAUNA SECUNDARIA - cómo instalarlo
+==================================
+Son archivos NUEVOS; no reemplazan nada. Súbelos respetando las carpetas:
+
+  pages/1_Fauna_secundaria.py     (carpeta pages, nueva)
+  core/fauna_secundaria.py
+  core/fauna_salidas.py
+  core/fauna_fichas.py
+  config/fauna_referencia.csv
+
+No cambia app.py ni requirements.txt. Al correr "streamlit run app.py",
+en la barra lateral aparece la página "Fauna secundaria".
+
+Uso: sube el KMZ del área de influencia y pulsa Consultar.
+El área regional se calcula con las mismas credenciales de Earth Engine de la app.
+
+FICHAS CON DATOS DE LA UICN
+  Descarga de iucnredlist.org los ZIP de aves, mamíferos, reptiles y anfibios
+  (con assessments.csv) y súbelos en el punto 6. NO los subas a GitHub.
+
+  Opcional, para no subirlos cada vez (Drive):
+    1. Crea una carpeta PRIVADA en Drive y sube allí los ZIP.
+    2. Compártela (lector) con el correo "client_email" de gee_credentials.
+    3. En Google Cloud, en el proyecto de esa cuenta, activa "Google Drive API".
+    4. En los Secrets de Streamlit agrega, ANTES de la línea [gee_credentials]:
+         iucn_drive_folder = "ID_DE_LA_CARPETA"
+       (el ID es lo que va después de /folders/ en el enlace).
+
+Antes de entregar a la CAR, revisa:
+  - Que el Bioma-Unidad Biótica y la subzona reportados sean los correctos.
+  - Los avisos sobre simplificación de polígonos o consultas fallidas.
+  - La lista de endémicas (parcial: 84 especies) y las categorías MADS.
+    config/fauna_referencia.csv se extrajo de herramienta_fauna_gbif_46.html.
