@@ -580,14 +580,14 @@ def build_excel(datos):
 
 def _hojas_alertas(wb, sub, al):
     h = Hoja(wb, "Alertas recientes", "Pérdida reciente de vegetación natural", sub,
-             [46, 18, 24, 26, 28, 16])
+             [44, 14, 28, 22, 26, 24])
     if not al:
         h.nota("No se pudieron consultar las alertas al generar este archivo.",
                color="A04A00", italica=False)
         return
     h.tabla("¿Qué está causando la pérdida de vegetación natural?",
             list(al["principal"].columns), al["principal"].values.tolist(),
-            formatos={2: "#,##0.0"}, ajustar={0, 3}, alto_encabezado=36)
+            formatos={3: "#,##0.0"}, ajustar={0, 2, 4}, alto_encabezado=48)
     h.subtitulo("Texto para el plan")
     for parrafo in al["texto"]:
         h.nota(parrafo, color=TEXTO, italica=False, alto=14 * (len(parrafo) // 140 + 1) + 6)

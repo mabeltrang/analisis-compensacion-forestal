@@ -59,7 +59,7 @@ def consultar(gdf_impacto, ctx):
     vectores = mapbiomas.por_vector(detalle)
     return {
         "fecha": date.today(),
-        "principal": mapbiomas.tabla_principal(resumen, vectores),
+        "principal": mapbiomas.tabla_principal(resumen, detalle, vectores),
         "texto": mapbiomas.redactar(resumen, detalle, vectores),
         "vectores": vectores, "por_anio": por_anio, "detalle": detalle,
     }

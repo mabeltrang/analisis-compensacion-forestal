@@ -87,7 +87,28 @@ def por_vector(detalle):
 resumen_orden = ["Polígono del KMZ", "Municipio", "Subzona hidrográfica", "Zona hidrográfica"]
 
 
-def tabla_principal(resumen, vectores):
+MESES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto",
+         "septiembre", "octubre", "noviembre", "diciembre"]
+
+
+def periodo(detalle, escala):
+    """'diciembre 2023 a abril 2025', según las fechas de detección de las alertas."""
+    if detalle.empty:
+        return "—"
+    fechas = sorted(str(f) for f in detalle.loc[detalle["Escala"] == escala, "Fecha de detección"])
+    if not fechas:
+        return "—"
+
+    def corta(f):
+        if len(f) >= 7 and f[5:7].isdigit():
+            return f"{MESES[int(f[5:7]) - 1]} {f[:4]}"
+        return f[:4]
+
+    ini, fin = corta(fechas[0]), corta(fechas[-1])
+    return ini if ini == fin else f"{ini} a {fin}"
+
+
+def tabla_principal(resumen, detalle, vectores):
     """Una fila por unidad: cuánto se perdió y cuál fue la causa principal."""
     filas = []
     for r in resumen.to_dict("records"):
@@ -101,7 +122,8 @@ def tabla_principal(resumen, vectores):
                      f"({numero(top['Hectáreas perdidas'])} ha)")
         filas.append({"Dónde": f"{r['Escala']}: {r['Unidad']}",
                       "Rango del plan": RANGOS[r["Escala"]],
-                      "Vegetación natural perdida (ha)": r["Pérdida en alertas (ha)"],
+                      "Fechas de detección": periodo(detalle, r["Escala"]),
+                      "Total de cobertura natural perdida detectada (ha)": r["Pérdida en alertas (ha)"],
                       "Principal causa": causa,
                       "Cuánto se perdió por esa causa": parte})
     return pd.DataFrame(filas)
@@ -136,8 +158,9 @@ def redactar(resumen, detalle, vectores):
         causas = vectores[vectores["Escala"] == escala].to_dict("records")
         frases = [f"{c['Causa'].lower()}, {numero(c['% de lo perdido'], 0)} % "
                   f"({numero(c['Hectáreas perdidas'])} ha)" for c in causas]
-        texto = (f"{titulo}: las alertas registran {numero(r['Pérdida en alertas (ha)'])} ha de "
-                 f"vegetación natural perdida ({n} alerta{'s' if n != 1 else ''}). "
+        texto = (f"{titulo}: las alertas detectadas de {periodo(detalle, escala)} registran "
+                 f"{numero(r['Pérdida en alertas (ha)'])} ha de cobertura natural perdida "
+                 f"({n} alerta{'s' if n != 1 else ''}). "
                  f"De esa área, la principal causa es {frases[0]}")
         if frases[1:]:
             texto += "; le siguen " if len(frases) > 2 else "; le sigue "
@@ -152,7 +175,9 @@ def redactar(resumen, detalle, vectores):
         parrafos.append("En síntesis, la principal causa de pérdida de vegetación natural es: " + "; ".join(sintesis) + ".")
     cierre = ("Las alertas cubren un periodo corto y solo detectan pérdida de vegetación natural "
               "en parches de 0,1 ha o más: no registran el aprovechamiento de árboles dispersos ni "
-              "reemplazan la tasa de pérdida de cobertura (TPACB).")
+              "reemplazan la tasa de pérdida de cobertura (TPACB). Que no haya alertas antes de las "
+              "fechas indicadas no significa que no hubiera pérdida: la validación de años anteriores "
+              "puede estar incompleta.")
     if concentra_2025:
         cierre = ("La concentración en 2025 puede deberse en parte a una mayor detección y validación "
                   "de la plataforma, por lo que no se interpreta como tendencia. ") + cierre
