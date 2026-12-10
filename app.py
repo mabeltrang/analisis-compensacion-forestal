@@ -1540,6 +1540,7 @@ def _lista_siembra(archivo_barra=None, key_suffix=""):
         excluir_exoticas=ss.get(f"zv_sin_exoticas{key_suffix}", True),
         excluir_genero=ss.get(f"zv_sin_genero{key_suffix}", True),
         excluir_por_confirmar=ss.get(f"zv_sin_confirmar{key_suffix}", False),
+        excluir_incompletas=ss.get(f"zv_sin_incompletas{key_suffix}", True),
     )
     quitar = ss.get(f"zv_quitar{key_suffix}", [])
     lista = lista[~lista["Nombre científico"].isin(quitar)].reset_index(drop=True)
@@ -1572,10 +1573,13 @@ def _render_tab_especies_zv(key_suffix="", zv_auto=None, zv_motivo="", inventari
         st.checkbox("Usar el inventario que ya cargué en la barra lateral",
                     key=f"zv_usar_barra{key_suffix}")
 
-    c1, c2, c3 = st.columns(3)
+    c1, c2, c3, c4 = st.columns(4)
     c1.checkbox("Excluir exóticas", value=True, key=f"zv_sin_exoticas{key_suffix}")
     c2.checkbox("Quitar las que solo llegan a género", value=True, key=f"zv_sin_genero{key_suffix}")
     c3.checkbox("Quitar las del inventario por confirmar", value=False, key=f"zv_sin_confirmar{key_suffix}")
+    c4.checkbox("Quitar las que no tienen info completa", value=True,
+                key=f"zv_sin_incompletas{key_suffix}",
+                help="Sin nombre común o sin tipo de crecimiento.")
 
     lista, excluidas, error = _lista_siembra(inventario_barra, key_suffix)
     if error:

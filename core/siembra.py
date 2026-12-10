@@ -120,7 +120,7 @@ def leer_especies_inventario(archivo) -> pd.DataFrame:
 
 def armar_lista_siembra(catalogo, zona_nombre, inventario, amenaza_de,
                         excluir_exoticas=True, excluir_genero=True,
-                        excluir_por_confirmar=False):
+                        excluir_por_confirmar=False, excluir_incompletas=False):
     """
     catalogo    : catálogo completo (todas las zonas), ya filtrado a nativas.
     zona_nombre : nombre de la zona de vida, o None para todas.
@@ -204,6 +204,21 @@ def armar_lista_siembra(catalogo, zona_nombre, inventario, amenaza_de,
                 "Origen": origen,
                 "Fuente del grupo": fuente,
             })
+
+    if excluir_incompletas:
+        completas = []
+        for fila in filas:
+            faltan = [etiqueta for columna, etiqueta in
+                      (("Nombre común", "nombre común"), ("Grupo sucesional", "tipo de crecimiento"))
+                      if not str(fila[columna]).strip()]
+            if faltan:
+                excluidas.append({
+                    "Nombre científico": fila["Nombre científico"],
+                    "Motivo": "Falta " + " y ".join(faltan),
+                    "Viene de": "Inventario" if fila["Origen"].startswith("Inventario") else "Catálogo"})
+            else:
+                completas.append(fila)
+        filas = completas
 
     return (pd.DataFrame(filas, columns=COLUMNAS),
             pd.DataFrame(excluidas, columns=["Nombre científico", "Motivo", "Viene de"]))
