@@ -276,7 +276,8 @@ def _ficha(clave, ref):
     }
 
 
-def consultar(areas: dict, grupos, anio_desde=None, max_puntos=1500, avance=lambda t, p: None):
+def consultar(areas: dict, grupos, anio_desde=None, max_puntos=1500, avance=lambda t, p: None,
+              puntos_amenazadas=True):
     """
     areas = {nombre: geometría shapely}. Retorna (especies, puntos, fuentes, notas).
     La lista de especies es completa (facetas); los puntos del mapa son una muestra.
@@ -293,7 +294,7 @@ def consultar(areas: dict, grupos, anio_desde=None, max_puntos=1500, avance=lamb
     pasos = sum(len(v) for v in lotes.values()) * len(claves)
     i = 0
     for nombre_area, wkts in lotes.items():
-        tope = max(300, max_puntos // len(wkts))
+        tope = max(300, max_puntos // len(wkts)) if max_puntos else 0
         for wkt in wkts:
             for grupo in grupos:
                 for clase in GRUPOS[grupo]:
@@ -306,13 +307,14 @@ def consultar(areas: dict, grupos, anio_desde=None, max_puntos=1500, avance=lamb
                         conteos[clave][nombre_area] = conteos[clave].get(nombre_area, 0) + f["count"]
                     for f in _facet(base, "datasetKey"):
                         datasets[f["name"]] = datasets.get(f["name"], 0) + f["count"]
-                    for p in _puntos(base, tope, grupo):
-                        puntos.append({**p, "area": nombre_area})
+                    if max_puntos:
+                        for p in _puntos(base, tope, grupo):
+                            puntos.append({**p, "area": nombre_area})
     if not conteos:
         return pd.DataFrame(), pd.DataFrame(), pd.DataFrame(), notas
 
     ref, filas = referencia(), []
-    with ThreadPoolExecutor(max_workers=6) as pool:
+    with ThreadPoolExecutor(max_workers=10) as pool:
         for n, ficha in enumerate(pool.map(lambda k: _ficha(k, ref), list(conteos)), 1):
             c = conteos[ficha["speciesKey"]]
             ficha["Grupo"] = c["Grupo"]
@@ -333,7 +335,7 @@ def consultar(areas: dict, grupos, anio_desde=None, max_puntos=1500, avance=lamb
 
     # Todos los puntos de las especies amenazadas (hasta 300 por especie y área)
     grupo_de = dict(zip(esp["speciesKey"], esp["Grupo"]))
-    for clave in amenazadas(esp)["speciesKey"]:
+    for clave in (amenazadas(esp)["speciesKey"] if puntos_amenazadas else []):
         for nombre_area, wkt in ((a, w) for a, ws in lotes.items() for w in ws):
             base = {**_params(wkt, anio_desde), "taxonKey": int(clave)}
             for p in _puntos(base, 300, grupo_de[clave]):

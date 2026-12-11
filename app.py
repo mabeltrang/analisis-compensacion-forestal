@@ -1653,6 +1653,7 @@ if not impacto_file or not excel_file:
         <li><b>Tasa BAU</b> dinámica por municipio, SZH y ZH (Hansen GFC)</li>
         <li><b>Adicionalidad</b> a 3, 5, 10 y 15 años — Conservar y Restaurar</li>
         <li><b>Consulta y Vedas</b>: amenaza (MADS/CITES/IUCN) y vedas nacional + 31 CAR, cruzadas con el inventario</li>
+        <li><b>AEE, coberturas y fauna</b> (página en la barra lateral): zonificación potencial por rango, coberturas del AEE y fauna de GBIF con probabilidad en la cobertura a compensar, sin necesidad de predio</li>
       </ul>
     </div>
         """, unsafe_allow_html=True)

@@ -1,0 +1,12 @@
+[theme]
+primaryColor = "#7B4CC9"
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F3EEFB"
+textColor = "#1A1A2E"
+
+[server]
+# KMZ de subzonas o inventarios grandes
+maxUploadSize = 200
+
+[browser]
+gatherUsageStats = false

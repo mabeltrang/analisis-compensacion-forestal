@@ -3,21 +3,24 @@ __pycache__/
 *.py[cod]
 *$py.class
 *.so
+.pytest_cache/
 
-# Environments
+# Entornos
 .venv
 env/
 venv/
 ENV/
 
-# Project specific
-credentials/*.json
+# Credenciales (NUNCA al repo)
+credentials/
+.streamlit/secrets.toml
+*service_account*.json
+gee_credentials*.json
+
+# Salidas
 outputs/*
 !outputs/.gitkeep
 temp/
-
-# Streamlit
-.streamlit/
 
 # Archivos de trabajo de sincronizar_geogis.py (no subir al repo)
 cambios_propuestos.csv
