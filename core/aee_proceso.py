@@ -91,15 +91,22 @@ def calcular(geom, ctx=None, rangos=RANGOS_DEFECTO, zona_analisis=ZONA_ANALISIS_
                 total_registros=total, fecha=time.strftime("%Y-%m-%d"))
 
 
-def fauna_para(res, objetivos):
-    """Probabilidad de presencia para la cobertura objetivo elegida (sin consultas)."""
+def fauna_para(res, objetivos, datos_uicn=None):
+    """
+    Probabilidad de presencia para la cobertura objetivo elegida (sin consultas).
+    `datos_uicn`: tabla de core.uicn.leer (opcional, subida por el usuario).
+    """
+    from core import uicn
     objetivos = list(objetivos)
     nombre_obj = " y ".join(objetivos) if objetivos else "la cobertura objetivo"
     tipos = sorted({aee.tipo_cobertura(o) for o in objetivos})
     z = res["zonas"][res["zona_analisis"]]
     obj = aee.coberturas_objetivo(z, objetivos)
     frac = float(obj["ha"].sum()) / z["ha"] if z["ha"] and not obj.empty else 0.0
-    esp = af.probabilidad(res["esp_base"], res["pts_cob"], objetivos, tipos, nombre_obj,
+    base = uicn.completar(res["esp_base"], datos_uicn)
+    con_uicn = "Hábitat según UICN" in base and bool((base["Hábitat según UICN"] != "").any() or
+                                                    (base["Tendencia UICN"] != "").any())
+    esp = af.probabilidad(base, res["pts_cob"], objetivos, tipos, nombre_obj,
                           f"Registros AEE {res['zona_analisis']}", frac)
     pts_cob = res["pts_cob"]
     sin = int(pts_cob["COBERTURA"].isna().sum()) if not pts_cob.empty else 0
@@ -112,7 +119,7 @@ def fauna_para(res, objetivos):
                 pts_obj=af.registros_en_objetivo(pts_cob, objetivos, tipos), pts_cob=pts_cob,
                 fuentes=res["fuentes"], notas=notas, areas={f"AEE {r}": zz["geom"] for r, zz in res["zonas"].items()},
                 zona_analisis=res["zona_analisis"], grupos=res["grupos"], anio=res["anio"],
-                con_10m="clase_10m" in pts_cob and pts_cob["clase_10m"].notna().any())
+                con_10m="clase_10m" in pts_cob and pts_cob["clase_10m"].notna().any(), con_uicn=con_uicn)
 
 
 # ── Trabajos en segundo plano ────────────────────────────────────────────────

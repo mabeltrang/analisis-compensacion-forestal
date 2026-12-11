@@ -470,7 +470,8 @@ def columnas_especies(F):
     zonas = [c for c in esp.columns if c.startswith("Registros AEE")]
     return [c for c in ["Grupo", "Orden", "Familia", "Especie", "Nombre común", *zonas,
                         "MADS 0126/2024", "IUCN", "CITES", "Migratoria", "Endémica", "Exótica o invasora",
-                        "Hábitat típico", f"Registros en {nom}", F["col_prob"], "Justificación"] if c in esp.columns]
+                        "Tendencia UICN", "Hábitat según UICN", "Hábitat típico", "Fuente del hábitat",
+                        f"Registros en {nom}", F["col_prob"], "Justificación"] if c in esp.columns]
 
 
 def _abrev(nombres):
@@ -636,13 +637,19 @@ def texto_metodo_fauna(res, F):
         "Para cada especie se registró la categoría nacional de amenaza (Resolución 0126 de 2024 del MADS, lista "
         "oficial publicada en el SiB Colombia), la categoría global (UICN, según GBIF), el apéndice CITES, la "
         "condición migratoria, el endemismo para Colombia y el carácter exótico o invasor. El endemismo combina un "
-        "listado de referencia y las listas de distribución de GBIF para Colombia, y debe verificarse.",
+        "listado de referencia y las listas de distribución de GBIF para Colombia, y debe verificarse."
+        + (" Se incorporaron además las evaluaciones de la Lista Roja de la UICN (categoría global, tendencia "
+           "poblacional y descripción del hábitat de cada especie)." if F.get("con_uicn") else ""),
         f"Como no se conoce aún el predio, la probabilidad de presencia se estimó para la cobertura que se va a "
         f"compensar ({nom}) dentro del AEE del {r.lower()} ({nombre_area(res, r)}). Se combinaron dos criterios: "
         "(i) el hábitat típico de la especie (bosque, borde y árboles dispersos, áreas abiertas, acuático o "
         "generalista), asignado por especie, género o familia, y su afinidad con la cobertura; y (ii) los registros "
         f"de GBIF de la especie que caen en los polígonos de {nom} del Mapa de Ecosistemas (IDEAM et al., 2017, "
-        "1:100.000). Los registros con incertidumbre mayor a 2 km no se asignaron a ninguna cobertura." + diez,
+        "1:100.000). Los registros con incertidumbre mayor a 2 km no se asignaron a ninguna cobertura." + diez
+        + (" Cuando la evaluación de la UICN describe que la especie usa áreas abiertas o intervenidas (pasturas, "
+           "cultivos, vegetación secundaria), su afinidad con coberturas abiertas sube un nivel; cuando la describe "
+           "como dependiente de bosque poco intervenido, la afinidad asignada por familia baja a baja."
+           if F.get("con_uicn") else ""),
         "Alta: hábitat afín a la cobertura según la especie o el género (o según la familia, con al menos un "
         "registro en la cobertura), o al menos tres registros en ella que representan 20 % o más de los registros "
         "de la especie en el AEE y no menos de la mitad de la fracción del AEE que ocupa la cobertura (para especies "
@@ -830,6 +837,8 @@ def word(res, objetivos, mapas, F=None, atc_por_rango=None):
         "Ministerio de Ambiente y Desarrollo Sostenible (2024). Lista de especies silvestres amenazadas, Resolución "
         "0126 de 2024. SiB Colombia. https://doi.org/10.15472/frowz3",
         f"GBIF.org ({_fecha()}). Registros de ocurrencia consultados mediante la API de GBIF.",
+        *(["IUCN. The IUCN Red List of Threatened Species. https://www.iucnredlist.org (evaluaciones descargadas "
+           "por el usuario)."] if F and F.get("con_uicn") else []),
     ]:
         doc.add_paragraph(f, style="List Bullet")
     buf = io.BytesIO()

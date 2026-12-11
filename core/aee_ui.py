@@ -51,6 +51,42 @@ def _editar_opciones(key):
         c2.multiselect("Grupos de fauna", list(fs.GRUPOS), key=f"{key}_grupos")
         c3.number_input("Registros desde (0 = todos)", 0, 2100, key=f"{key}_anio")
         st.caption("Al cambiar estas opciones el cálculo vuelve a correr en segundo plano.")
+    _cargar_uicn(key)
+
+
+# ── UICN opcional: solo en memoria de la sesión ─────────────────────────────
+@st.cache_data(show_spinner=False, max_entries=2)
+def _leer_uicn(archivos):
+    from core import uicn
+    return uicn.leer(archivos)
+
+
+def _cargar_uicn(key):
+    with st.expander("🔴 Lista Roja UICN (opcional)", expanded=False):
+        st.caption(
+            "Sube los ZIP que descargaste de la Lista Roja («redlist_species_data_...»). Se leen solo en memoria "
+            "durante esta sesión: no se guardan ni se suben al repositorio, y del texto de la evaluación solo se "
+            "toma la categoría, la tendencia y si la especie usa áreas abiertas o depende de bosque. El uso "
+            "comercial de los datos de la UICN requiere su permiso.")
+        fs_ = st.file_uploader("ZIP de la UICN", type=["zip"], accept_multiple_files=True, key=f"{key}_uicn_zips")
+        if not fs_:
+            st.session_state.pop("uicn_tabla", None)
+            return
+        archivos = tuple((f.name, f.getvalue()) for f in fs_)
+        with st.spinner("Leyendo la UICN..."):
+            tabla, avisos = _leer_uicn(archivos)
+        for a in avisos:
+            st.warning(a)
+        if tabla.empty:
+            st.warning("Los ZIP no traen evaluaciones de fauna.")
+            st.session_state.pop("uicn_tabla", None)
+            return
+        st.session_state["uicn_tabla"] = (tabla, "|".join(sorted(f"{n}:{len(d)}" for n, d in archivos)))
+        st.success(f"{len(tabla):,} especies de fauna con evaluación de la UICN.".replace(",", "."))
+
+
+def _uicn():
+    return st.session_state.get("uicn_tabla", (None, ""))
 
 
 def arrancar(key, datos_kmz, geom, ctx=None, coberturas_proyecto=()):
@@ -78,13 +114,13 @@ def objetivos_elegidos(key, res):
     return k, nombres
 
 
-def salidas(cl, res, objetivos, atc_por_rango=None):
-    """Mapas, Excel, Word, KMZ y ZIP de un trabajo; se arman una vez por cobertura objetivo y ATC."""
-    llave = (cl, tuple(objetivos), tuple(sorted((atc_por_rango or {}).items())))
+def salidas(cl, res, objetivos, atc_por_rango=None, datos_uicn=None, id_uicn=""):
+    """Mapas, Excel, Word, KMZ y ZIP de un trabajo; se arman una vez por cobertura objetivo, ATC y UICN."""
+    llave = (cl, tuple(objetivos), tuple(sorted((atc_por_rango or {}).items())), id_uicn)
     with _CANDADO:
         if llave in _SALIDAS:
             return _SALIDAS[llave]
-    F = proc.fauna_para(res, objetivos) if objetivos else None
+    F = proc.fauna_para(res, objetivos, datos_uicn) if objetivos else None
     mapas = sal.todos_los_mapas(res, F, objetivos)
     s = {"F": F, "mapas": mapas,
          "excel": sal.excel(res, objetivos, F, atc_por_rango),
@@ -157,7 +193,7 @@ def render(key, atc_por_rango=None, prefijo_archivo=None):
     if not objetivos:
         st.info("Elige la cobertura objetivo para ver la probabilidad de presencia de la fauna.")
     with st.spinner("Preparando mapas, Excel, Word y KMZ..."):
-        s = salidas(cl, res, objetivos, atc_por_rango)
+        s = salidas(cl, res, objetivos, atc_por_rango, *_uicn())
     F = s["F"]
     base = prefijo_archivo or f"AEE_fauna_{_slug(u['municipio'])}"
 
@@ -232,4 +268,4 @@ def zip_listo(key, atc_por_rango=None):
         return None, t
     res = t["resultado"]
     objetivos = st.session_state.get(f"{key}_obj_{cl}", res["objetivos"])
-    return salidas(cl, res, objetivos, atc_por_rango), t
+    return salidas(cl, res, objetivos, atc_por_rango, *_uicn()), t

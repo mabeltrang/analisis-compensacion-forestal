@@ -36,7 +36,13 @@ las otras pestañas. Tarda entre 3 y 8 minutos.
    especie lleva una justificación; las especies de interés salen agrupadas en una tabla como la del informe de
    biodiversidad (Especie | Categoría UICN/MADS | Endemismo | Presencia esperada | Justificación). Cambiar la
    cobertura objetivo recalcula al instante, sin volver a consultar GBIF.
-6. **Salidas.** Mapas con el municipio (área de influencia) en morado y la subzona en azul discontinuo en todos
+6. **Lista Roja UICN (opcional).** En la pestaña se pueden subir los ZIP descargados de la UICN
+   («redlist_species_data_...»). Se leen solo en memoria (no se guardan ni se suben al repo, que es público, y
+   los términos de la UICN prohíben redistribuirlos). Del texto de cada evaluación se derivan la tendencia
+   poblacional y una señal de hábitat: «usa áreas abiertas o intervenidas» sube un nivel la afinidad con
+   coberturas abiertas; «depende de bosque poco intervenido» baja la afinidad asignada por familia. También
+   completa la categoría UICN cuando GBIF no la trae. El uso comercial de los datos de la UICN requiere permiso.
+7. **Salidas.** Mapas con el municipio (área de influencia) en morado y la subzona en azul discontinuo en todos
    los mapas; un mapa general con los rangos anidados; KMZ con proyecto, unidades, AEE por rango, coberturas,
    cobertura objetivo, imagen a 10 m y todos los registros de GBIF por grupo (especies de interés aparte).
 

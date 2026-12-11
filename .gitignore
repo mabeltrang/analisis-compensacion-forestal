@@ -27,3 +27,8 @@ cambios_propuestos.csv
 fichas.csv
 revision_geogis*.xlsx
 respaldo_geogis_*.json
+
+# Datos de la Lista Roja UICN: no se pueden redistribuir (términos de uso de la UICN)
+redlist_species_data*.zip
+assessments*.csv
+datos_privados/

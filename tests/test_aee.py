@@ -183,3 +183,34 @@ def test_word_excel_zip_con_y_sin_fauna():
     t = sal.tabla_rangos(res, ["Pastos limpios"], {"Rango 1": 8.05})
     assert t["Área a compensar ATC (ha)"].iloc[0] == pytest.approx(8.05)
     assert "área de influencia" in t["AEE"].iloc[0]
+
+
+def _zip_uicn():
+    a = pd.DataFrame({
+        "internalTaxonId": ["1", "2", "3"], "scientificName": ["Ardea alba", "Dacnis hartlaubi", "Cebus versicolor"],
+        "redlistCategory": ["Least Concern", "Vulnerable", "Endangered"],
+        "populationTrend": ["Stable", "Decreasing", "Decreasing"], "systems": ["Terrestrial", "Terrestrial", "Terrestrial"],
+        "habitat": ["It forages in pastures, rice fields and flooded savannas.",
+                    "Restricted to primary forest and does not tolerate disturbance.", ""],
+    })
+    t = pd.DataFrame({"internalTaxonId": ["1", "2", "3"], "className": ["AVES", "AVES", "MAMMALIA"]})
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("assessments.csv", a.to_csv(index=False))
+        zf.writestr("taxonomy.csv", t.to_csv(index=False))
+    return buf.getvalue()
+
+
+def test_uicn_lee_y_ajusta_probabilidad():
+    from core import uicn
+    tabla, avisos = uicn.leer([("x.zip", _zip_uicn()), ("malo.zip", b"no es zip")])
+    assert len(avisos) == 1 and len(tabla) == 3
+    assert tabla.loc["ardea alba", "Hábitat según UICN"] == uicn.ABIERTO
+    assert tabla.loc["dacnis hartlaubi", "Hábitat según UICN"] == uicn.BOSQUE
+    assert "habitat" not in " ".join(tabla.columns).lower().replace("hábitat según uicn", "")  # sin texto original
+    esp = uicn.completar(_especies().assign(IUCN=["LC", "EN", "Sin dato", "LC", "LC"]), tabla)
+    assert esp.set_index("Especie").loc["Dacnis hartlaubi", "IUCN"] == "VU"       # completa la que faltaba
+    p = af.probabilidad(esp, _pts(), ["Pastos limpios"], ["Pastos limpios"], "Pastos limpios", "x")
+    j = p.set_index("Especie")
+    assert "UICN" in j.loc["Ardea alba", "Justificación"]
+    assert j.loc["Ardea alba", "Fuente del hábitat"].endswith("UICN")

@@ -22,6 +22,7 @@ import pandas as pd
 from config import settings
 from core import aee
 from core import fauna_secundaria as fs
+from core import uicn
 
 HABITATS = ["Áreas abiertas", "Generalista", "Borde y árboles dispersos", "Bosque", "Acuático",
             "Áreas artificializadas"]
@@ -103,9 +104,15 @@ def registros_zona(geom, grupos, anio_desde=None, tope=TOPE_REGISTROS, avance=la
         quiero = min(n, max(300, int(n * factor)), 100_000)
         paginas += [(base, off, min(300, quiero - off), grupo) for off in range(0, quiero, 300)]
 
+    fallidas = []
+
     def bajar(p):
         base, off, lim, grupo = p
-        j = fs._get("/occurrence/search", {**base, "limit": lim, "offset": off})
+        try:
+            j = fs._get("/occurrence/search", {**base, "limit": lim, "offset": off})
+        except Exception:      # una página caída no debe tumbar todo el cálculo
+            fallidas.append(p)
+            return []
         return [{"speciesKey": o.get("speciesKey"), "Especie": o.get("species"), "Grupo": grupo,
                  "lat": o.get("decimalLatitude"), "lon": o.get("decimalLongitude"),
                  "incertidumbre_m": o.get("coordinateUncertaintyInMeters"), "anio": o.get("year"),
@@ -120,8 +127,12 @@ def registros_zona(geom, grupos, anio_desde=None, tope=TOPE_REGISTROS, avance=la
                    i / max(len(paginas), 1))
     df = pd.DataFrame(filas).drop_duplicates("gbifID") if filas else pd.DataFrame(
         columns=["speciesKey", "Especie", "Grupo", "lat", "lon", "incertidumbre_m", "anio", "gbifID"])
+    if fallidas:
+        if len(fallidas) > 0.3 * len(paginas):
+            raise RuntimeError(f"GBIF no respondió en {len(fallidas)} de {len(paginas)} consultas; intenta de nuevo.")
+        nota = (f"{len(fallidas)} de {len(paginas)} páginas de registros de GBIF no respondieron y se omitieron. ")
     if total > len(df):
-        nota = (f"Para el cruce con coberturas se usaron {len(df):,} de {total:,} registros de GBIF de la zona "
+        nota += (f"Para el cruce con coberturas se usaron {len(df):,} de {total:,} registros de GBIF de la zona "
                 "(muestra repartida entre grupos y lotes); los conteos por zona sí son completos.").replace(",", ".")
     return df.reset_index(drop=True), total, nota
 
@@ -196,8 +207,9 @@ def probabilidad(esp, pts_cob, objetivos, tipos_objetivo, nombre_objetivo, col_z
             en_cob &= c10.isna() | c10.isin(compat)
         asign["_en_obj"] = en_cob
     por_sp = {k: d for k, d in asign.groupby("speciesKey")} if not asign.empty else {}
+    senales = list(esp["Hábitat según UICN"]) if "Hábitat según UICN" in esp else [""] * len(esp)
     filas = []
-    for r in esp.itertuples(index=False):
+    for r, senal in zip(esp.itertuples(index=False), senales):
         d = por_sp.get(r.speciesKey)
         n_asig = 0 if d is None else len(d)
         en_obj = 0 if d is None else int(d["_en_obj"].sum())
@@ -211,8 +223,18 @@ def probabilidad(esp, pts_cob, objetivos, tipos_objetivo, nombre_objetivo, col_z
                 desc = f"Hábitat inferido de sus registros en el AEE ({_frase_coberturas(n_tipo, n_asig)})"
                 fuente = "registros"
         afin = _afinidad(habitat, tipos_objetivo)
-        cuota = en_obj / n_asig if n_asig else 0
         especifico = fuente in ("especie", "género")
+        # Evaluación UICN de la especie (opcional): sube o baja la afinidad de la familia
+        uso_uicn = ""
+        if senal == uicn.ABIERTO and _ORDEN.get(afin, 3) > _ORDEN["Alta"] and any(
+                t in _TIPOS_ABIERTOS for t in tipos_objetivo):
+            afin = "Media" if afin in ("Baja", None) else "Alta"
+            especifico, uso_uicn = True, "Según la evaluación de la UICN usa áreas abiertas o intervenidas"
+        elif senal == uicn.BOSQUE and not especifico and afin in ("Alta", "Media"):
+            afin, uso_uicn = "Baja", "Según la evaluación de la UICN depende de bosque poco intervenido"
+        if uso_uicn:
+            fuente = f"{fuente} + UICN" if fuente else "UICN"
+        cuota = en_obj / n_asig if n_asig else 0
         umbral = max(0.2, fraccion_objetivo / 2)
         if afin == "Baja" and en_obj >= 5 and cuota >= 0.5:
             prob = "Alta"
@@ -228,6 +250,8 @@ def probabilidad(esp, pts_cob, objetivos, tipos_objetivo, nombre_objetivo, col_z
             prob = "Baja"
 
         partes = [desc.rstrip(".")] if desc else ["Sin hábitat de referencia para su familia; verificar"]
+        if uso_uicn:
+            partes.append(uso_uicn)
         obj_txt = nombre_objetivo.lower()
         if en_obj:
             partes.append(f"{en_obj} de {n_asig} {'registro' if n_asig == 1 else 'registros'} de la especie en el "
@@ -240,7 +264,7 @@ def probabilidad(esp, pts_cob, objetivos, tipos_objetivo, nombre_objetivo, col_z
             partes.append("Sin registros con cobertura asignada en la zona de análisis")
         if prob == "Media" and afin in ("Baja", None) and en_obj:
             partes.append("Puede usar la cobertura de paso o en árboles dispersos")
-        elif prob == "Media" and afin == "Alta":
+        elif prob == "Media" and afin == "Alta" and not uso_uicn:
             partes.append("Hábitat de la familia afín, sin registros que lo confirmen para la especie")
         filas.append({
             "Hábitat típico": habitat or "Sin dato", "Fuente del hábitat": fuente or "—",
