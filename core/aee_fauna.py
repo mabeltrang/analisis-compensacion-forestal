@@ -186,13 +186,21 @@ def probabilidad(esp, pts_cob, objetivos, tipos_objetivo, nombre_objetivo, col_z
     """
     tabla = tabla_habitat()
     esp = esp.copy()
-    asign = pts_cob.dropna(subset=["COBERTURA"]) if not pts_cob.empty else pts_cob
+    asign = pts_cob.dropna(subset=["COBERTURA"]).copy() if not pts_cob.empty else pts_cob
+    if not asign.empty:
+        # En la cobertura objetivo según el mapa 1:100.000 y, si hay dato, confirmado a 10 m
+        compat = set().union(*(aee.COMPATIBLE_10M.get(t, set()) for t in tipos_objetivo)) or None
+        en_cob = asign["COBERTURA"].isin(objetivos)
+        if compat and "clase_10m" in asign:
+            c10 = pd.to_numeric(asign["clase_10m"], errors="coerce")
+            en_cob &= c10.isna() | c10.isin(compat)
+        asign["_en_obj"] = en_cob
     por_sp = {k: d for k, d in asign.groupby("speciesKey")} if not asign.empty else {}
     filas = []
     for r in esp.itertuples(index=False):
         d = por_sp.get(r.speciesKey)
         n_asig = 0 if d is None else len(d)
-        en_obj = 0 if d is None else int(d["COBERTURA"].isin(objetivos).sum())
+        en_obj = 0 if d is None else int(d["_en_obj"].sum())
         n_tipo = {} if d is None else d["Tipo"].value_counts().to_dict()
         n_cob = {} if d is None else d["COBERTURA"].value_counts().to_dict()
         habitat, desc, nivel = habitat_de(r.Especie, r.Familia, tabla)
@@ -264,7 +272,12 @@ def resumen_probabilidad(esp, col_prob):
     return t.reset_index()
 
 
-def registros_en_objetivo(pts_cob, objetivos):
+def registros_en_objetivo(pts_cob, objetivos, tipos_objetivo=()):
     if pts_cob.empty:
         return pts_cob
-    return pts_cob[pts_cob["COBERTURA"].isin(objetivos)]
+    m = pts_cob["COBERTURA"].isin(objetivos)
+    compat = set().union(*(aee.COMPATIBLE_10M.get(t, set()) for t in tipos_objetivo)) if tipos_objetivo else set()
+    if compat and "clase_10m" in pts_cob:
+        c10 = pd.to_numeric(pts_cob["clase_10m"], errors="coerce")
+        m &= c10.isna() | c10.isin(compat)
+    return pts_cob[m]

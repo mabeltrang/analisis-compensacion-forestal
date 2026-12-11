@@ -7,6 +7,7 @@ config/fauna_referencia.csv.
 """
 import io
 import os
+import re
 import time
 import zipfile
 import datetime as dt
@@ -262,6 +263,18 @@ def _ficha(clave, ref):
     def buscar(campo):
         return next((ref[n][campo] for n in candidatos if n in ref and ref[n][campo]), "")
 
+    # Listas de distribución de GBIF para Colombia (mismo criterio del repo Hotspots):
+    # completan el listado parcial de endémicas y marcan especies introducidas.
+    endemica_gbif, introducida_gbif = False, False
+    for d in intento(f"/species/{clave}/distributions", {"limit": 300}).get("results", []):
+        lugar = f"{d.get('country') or ''} {d.get('locationId') or ''} {d.get('locality') or ''}".upper()
+        if not re.search(r"\bCO\b|COLOMBIA", lugar):
+            continue
+        if str(d.get("endemic", "")).lower() == "true":
+            endemica_gbif = True
+        if str(d.get("establishmentMeans", "")).upper() in ("INTRODUCED", "INVASIVE", "NATURALISED"):
+            introducida_gbif = True
+
     return {
         "speciesKey": clave, "Orden": s.get("order", ""), "Familia": s.get("family", ""),
         "Especie": nombre, "Nombre común": comun,
@@ -269,8 +282,8 @@ def _ficha(clave, ref):
         "IUCN": iucn or "Sin dato",
         "CITES": buscar("cites") or "No listada",
         "Migratoria": buscar("migratoria") or "No listada",
-        "Endémica": buscar("endemica") or "No listada",
-        "Exótica o invasora": buscar("exotica") or "No listada",
+        "Endémica": buscar("endemica") or ("Endémica (GBIF)" if endemica_gbif else "No listada"),
+        "Exótica o invasora": buscar("exotica") or ("Introducida (GBIF)" if introducida_gbif else "No listada"),
         "Otros nombres": ";".join(n for n in sinonimos if n),
         "_fallas": len(fallas),
     }

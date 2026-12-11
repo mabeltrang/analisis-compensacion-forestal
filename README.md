@@ -7,26 +7,38 @@ Aplicación en Streamlit para preparar los Planes de Compensación del Component
 
 | Página | Para qué sirve | Qué necesita |
 |---|---|---|
-| **Compensación** (`app.py`) | FCAFU por cobertura, área a compensar (ATC) por rango R1–R6, tasa BAU (Hansen), adicionalidad, alertas MapBiomas, iniciativas de conservación, vedas y especies por zona de vida. Exporta el Excel del plan. | KMZ del proyecto + inventario forestal |
+| **Compensación** (`app.py`) | FCAFU por cobertura, área a compensar (ATC) por rango R1–R6, tasa BAU (Hansen), adicionalidad, alertas MapBiomas, iniciativas de conservación, vedas y especies por zona de vida. **Pestaña 🦜 AEE y fauna**: zonificación del AEE, coberturas y fauna potencial, calculadas solas en segundo plano al cargar el KMZ. Exporta un **ZIP con todo** (Excel del plan, Excel y Word del AEE y la fauna, KMZ, mapas y CSV). | KMZ del proyecto + inventario forestal |
 | **Fauna secundaria** | Fauna de GBIF del área de influencia y del Bioma × subzona, con fichas UICN opcionales. | KMZ del área de influencia |
-| **AEE, coberturas y fauna** | Para planes **sin predio definido**: zonificación potencial del AEE por rango, coberturas del AEE y medida que admite cada una, fauna potencial con probabilidad de presencia en la cobertura a compensar (p. ej. pastos limpios). Exporta KMZ, mapas PNG, Excel y un Word listo para el PCCB. | Solo el KMZ del proyecto |
+| **AEE, coberturas y fauna** | El mismo proceso de la pestaña 🦜, sin inventario forestal (útil para mirar otro polígono). | Solo el KMZ del proyecto |
 
 ### AEE, coberturas y fauna: cómo funciona
 
-1. **Ubicación.** Del polígono del proyecto salen el municipio (archivo local `municipios_colombia.fgb`), la
-   subzona y zona hidrográfica y el Bioma-Unidad Biótica (`BIOMA_IAvH`) del Mapa de Ecosistemas IDEAM 2017
-   (Earth Engine), por mayor área de cruce.
-2. **AEE por rango.** Polígonos del mismo `BIOMA_IAvH` recortados a la unidad de cada rango:
-   Rango 1 = municipio (+0,0), Rango 2 = subzona hidrográfica (+0,3), Rango 3 = zona hidrográfica (+0,6).
+Arranca al cargar el KMZ y corre en segundo plano (`core/aee_proceso.py`); mientras tanto se puede trabajar en
+las otras pestañas. Tarda entre 3 y 8 minutos.
+
+1. **Ubicación.** El municipio (archivo local `municipios_colombia.fgb`) es el **área de influencia**. La subzona,
+   la zona hidrográfica y el Bioma-Unidad Biótica (`BIOMA_IAvH`, Mapa de Ecosistemas IDEAM 2017) vienen del
+   contexto de la app principal o, en la página suelta, de Earth Engine por mayor área de cruce.
+2. **AEE por rango.** Polígonos del mismo `BIOMA_IAvH` recortados a la unidad de cada rango: Rango 1 = bioma en
+   el municipio (+0,0), Rango 2 = bioma en la subzona hidrográfica (+0,3), Rango 3 = bioma en la zona
+   hidrográfica (+0,6). Rangos 4 y 5: otros biomas en el municipio y la subzona (+0,9). Por defecto 1 y 2.
 3. **Coberturas.** Campo `COBERTURA` del mismo mapa (1:100.000), agrupado en tipos (pastos limpios, pastos
-   arbolados, mosaicos, vegetación secundaria, bosque, agua...). Cada tipo indica la medida que admite:
-   restauración activa, rehabilitación con enriquecimiento, preservación o no apta.
-4. **Fauna.** Lista completa por rango con las facetas de GBIF y categorías MADS 0126/2024, UICN, CITES,
-   migratoria, endémica y exótica. Para la zona de análisis se descargan hasta 30.000 registros y se cruzan
-   con los polígonos de cobertura.
+   arbolados, mosaicos, vegetación secundaria, bosque, agua...) con la medida que admite cada uno.
+   **Detalle a 10 m** con ESA WorldCover 2021: composición del AEE y de la cobertura objetivo (p. ej. cuánto de
+   los «pastos limpios» 1:100.000 tiene árboles), imagen para mapas y KMZ, y clase de cada registro de fauna.
+4. **Fauna.** Lista completa por rango (facetas de GBIF) con MADS 0126/2024 (lista oficial del SiB Colombia,
+   la misma del repo Hotspots), UICN, CITES, migratoria, endémica (listado de referencia + listas de
+   distribución de GBIF para Colombia) y exótica. Para la zona de análisis (Rango 2) se descargan hasta 30.000
+   registros y se cruzan con los polígonos de cobertura y con la clase a 10 m.
 5. **Probabilidad en la cobertura objetivo (Alta / Media / Baja).** Combina el hábitat típico del taxón
-   (`config/fauna_habitat.csv`, por especie, género o familia) con los registros que caen en la cobertura.
-   Cada especie lleva una justificación escrita. Las reglas están en `core/aee_fauna.py::probabilidad`.
+   (`config/fauna_habitat.csv`, por especie, género o familia) con los registros que caen en la cobertura
+   (solo cuentan si a 10 m el punto también es compatible, p. ej. pastizal y no un parche de árboles). Cada
+   especie lleva una justificación; las especies de interés salen agrupadas en una tabla como la del informe de
+   biodiversidad (Especie | Categoría UICN/MADS | Endemismo | Presencia esperada | Justificación). Cambiar la
+   cobertura objetivo recalcula al instante, sin volver a consultar GBIF.
+6. **Salidas.** Mapas con el municipio (área de influencia) en morado y la subzona en azul discontinuo en todos
+   los mapas; un mapa general con los rangos anidados; KMZ con proyecto, unidades, AEE por rango, coberturas,
+   cobertura objetivo, imagen a 10 m y todos los registros de GBIF por grupo (especies de interés aparte).
 
 > Es información secundaria para orientar la selección del predio y el diseño de la siembra. No reemplaza la
 > caracterización primaria. La tabla de hábitats por familia es una aproximación que debe revisar un especialista.
@@ -36,11 +48,13 @@ Aplicación en Streamlit para preparar los Planes de Compensación del Component
 ```
 app.py                         Página principal (FCAFU, ATC, adicionalidad, exportar)
 pages/1_Fauna_secundaria.py    Fauna del área de influencia
-pages/2_AEE_coberturas_y_fauna.py  AEE, coberturas y fauna sin predio
+pages/2_AEE_coberturas_y_fauna.py  AEE, coberturas y fauna sin inventario
 core/
-  aee.py                       AEE por rango y coberturas (Earth Engine + shapely)
+  aee.py                       AEE por rango, coberturas 1:100.000 y 10 m (Earth Engine + shapely)
+  aee_proceso.py               Proceso completo en segundo plano (AEE → 10 m → GBIF → cruce)
+  aee_ui.py                    Pantalla compartida (pestaña de app.py y página suelta)
   aee_fauna.py                 Registros GBIF × coberturas y probabilidad de presencia
-  aee_salidas.py               KMZ, mapas, Excel y Word del AEE
+  aee_salidas.py               KMZ, mapas, Excel, Word y ZIP del AEE y la fauna
   fauna_secundaria.py          Consultas a GBIF y categorías de amenaza
   contexto.py, atc.py, ...     Cálculos de la página principal
 config/                        Listados de referencia (amenaza, CITES, vedas, hábitats de fauna...)

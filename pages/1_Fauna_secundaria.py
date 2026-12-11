@@ -87,8 +87,8 @@ if r:
     if hasattr(st, "iframe"):
         st.iframe(r["html"], height=550)
     else:
-        import streamlit.components.v1 as components
-        components.html(r["html"], height=550)
+        from core.aee_ui import mostrar_html
+        mostrar_html(r["html"], 550)
     st.caption("El mapa muestra una muestra de registros; la tabla de especies es completa.")
     st.dataframe(r["esp"].drop(columns=["speciesKey", "Otros nombres"]), hide_index=True)
     c1, c2, c3 = st.columns(3)

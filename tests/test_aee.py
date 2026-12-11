@@ -106,26 +106,80 @@ def test_probabilidad_reglas():
     assert "1 de 10 registros de la especie en el AEE cae" in j["Ardea alba"]
 
 
-def test_kmz_es_kml_valido():
+def _res():
     z = _zona()
-    ubic = {"municipio": "Prueba", "bioma": "Zonobioma de prueba"}
-    datos = sal.kmz(box(-75.46, 9.04, -75.45, 9.05), ubic, {"Rango 1": z}, ["Pastos limpios"])
+    unidad = z["geom_unidad"]
+    grande = box(-75.7, 8.9, -75.2, 9.3)
+    return {
+        "geom": box(-75.46, 9.04, -75.45, 9.05),
+        "ubic": {"municipio": "Prueba", "departamento": "Córdoba", "szh": "SZH", "zh": "ZH", "bioma": "Bioma",
+                 "coberturas_proyecto": [],
+                 "unidades": {"Municipio": ("Municipio de Prueba", unidad), "Subzona": ("Subzona hidrográfica SZH", grande),
+                              "Zona": ("Zona hidrográfica ZH", grande)}},
+        "zonas": {"Rango 1": z}, "objetivos": ["Pastos limpios"],
+        "detalle_10m": {"Rango 1": {"AEE": aee.tabla_10m({30: 80.0, 10: 20.0}),
+                                    "Cobertura objetivo": aee.tabla_10m({30: 90.0, 10: 10.0})}},
+        "miniaturas": {},
+    }
+
+
+def _fauna(res):
+    pts = _pts()
+    pts = pts.assign(Especie="x", Grupo="Aves", anio=2020, gbifID=range(len(pts)), clase_10m=30,
+                     lon=-75.47, lat=9.03, incertidumbre_m=10)
+    esp = _especies()
+    from core import aee_proceso as proc
+    res = {**res, "esp_base": esp, "pts_cob": pts, "fuentes": pd.DataFrame({"Fuente": ["a"], "n": [1]}),
+           "notas": [], "grupos": ["Aves"], "anio": None, "zona_analisis": "Rango 1"}
+    return res, proc.fauna_para(res, ["Pastos limpios"])
+
+
+def test_kmz_es_kml_valido():
+    res, F = _fauna(_res())
+    datos = sal.kmz(res, ["Pastos limpios"], F)
     with zipfile.ZipFile(io.BytesIO(datos)) as zf:
         raiz = etree.fromstring(zf.read("doc.kml"))
     ns = {"k": "http://www.opengis.net/kml/2.2"}
     nombres = [n.text for n in raiz.iterfind(".//k:Folder/k:name", ns)]
-    assert "Proyecto" in nombres and "Coberturas" in nombres
+    assert "Proyecto" in nombres and "Unidades de análisis" in nombres and "Coberturas IDEAM 1:100.000" in nombres
     assert any(n.startswith("AEE en Pastos limpios") for n in nombres)
-    assert len(raiz.findall(".//k:Placemark", ns)) >= 6
+    assert any(n.startswith("Registros GBIF") for n in nombres)
+    assert any("(área de influencia)" in (n.text or "") for n in raiz.iterfind(".//k:Placemark/k:name", ns))
+    assert len(raiz.findall(".//k:Point", ns)) == len(F["pts_cob"]) + len(
+        F["pts_cob"][F["pts_cob"]["speciesKey"].isin(af.de_interes(F["esp"])["speciesKey"])])
 
 
-def test_word_y_excel_sin_fauna():
-    z = _zona()
-    ubic = {"municipio": "Prueba", "departamento": "Córdoba", "szh": "SZH", "zh": "ZH", "bioma": "Bioma",
-            "coberturas_proyecto": []}
-    proyecto = box(-75.46, 9.04, -75.45, 9.05)
-    mapas = {"zona Rango 1": sal.mapa_zona(proyecto, ubic, z, ["Pastos limpios"], fondo=False)}
-    assert sal.word(proyecto, ubic, {"Rango 1": z}, ["Pastos limpios"], mapas, None, {"at": 8.05, "fc": 1})[:2] == b"PK"
-    assert sal.excel(ubic, {"Rango 1": z}, ["Pastos limpios"])[:2] == b"PK"
-    t = sal.tabla_rangos(ubic, {"Rango 1": z}, ["Pastos limpios"], {"at": 8.05, "fc": 1.0})
-    assert t["Área a compensar (ha)"].iloc[0] == pytest.approx(8.05)
+def test_registro_en_arboles_a_10m_no_cuenta_en_pastos():
+    res, _ = _fauna(_res())
+    pts = res["pts_cob"].copy()
+    pts["clase_10m"] = 10           # todos caen en árboles a 10 m
+    res2 = {**res, "pts_cob": pts}
+    from core import aee_proceso as proc
+    F = proc.fauna_para(res2, ["Pastos limpios"])
+    assert F["pts_obj"].empty
+    assert (F["esp"]["Registros en Pastos limpios"] == 0).all()
+
+
+def test_tabla_interes_agrupada_tipo_informe():
+    res, F = _fauna(_res())
+    t = sal.tabla_interes_agrupada(F)
+    assert list(t.columns) == ["Especie", "Categoría (UICN / MADS)", "Endemismo", "Presencia esperada", "Justificación"]
+    assert set(t["Presencia esperada"]) <= {"Alta", "Media", "Baja"}
+    assert t["Justificación"].str.len().min() > 40
+
+
+def test_word_excel_zip_con_y_sin_fauna():
+    res, F = _fauna(_res())
+    for fauna in (None, F):
+        mapas = sal.todos_los_mapas(res, fauna, ["Pastos limpios"], fondo=False)
+        assert "general" in mapas and "coberturas Rango 1" in mapas
+        assert sal.word(res, ["Pastos limpios"], mapas, fauna, {"Rango 1": 8.05})[:2] == b"PK"
+        assert sal.excel(res, ["Pastos limpios"], fauna)[:2] == b"PK"
+        z = sal.zip_todo(res, ["Pastos limpios"], fauna, mapas, {"Rango 1": 8.05})
+        z = sal.agregar_al_zip(z, {"plan.xlsx": b"x"})
+        nombres = zipfile.ZipFile(io.BytesIO(z)).namelist()
+        assert {"plan.xlsx", "AEE_fauna_Prueba.kmz", "AEE_fauna_Prueba.docx", "AEE_fauna_Prueba.xlsx",
+                "LEEME.txt"} <= set(nombres)
+    t = sal.tabla_rangos(res, ["Pastos limpios"], {"Rango 1": 8.05})
+    assert t["Área a compensar ATC (ha)"].iloc[0] == pytest.approx(8.05)
+    assert "área de influencia" in t["AEE"].iloc[0]

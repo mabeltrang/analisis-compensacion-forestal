@@ -1724,6 +1724,16 @@ ctx = dict(_ctx)
 if _cob_err:
     st.warning(f"⚠️ No se pudieron leer coberturas del KMZ: {_cob_err}")
 
+# ─── AEE + coberturas + fauna: arranca ya, en segundo plano ───
+# (no bloquea: mientras corre se puede trabajar en las demás pestañas)
+from core import aee_ui
+_aee_error = None
+try:
+    aee_ui.arrancar("aee", impacto_file.getvalue(), gdf_impacto.to_crs(4326).union_all(), ctx,
+                    list(coberturas_kmz))
+except Exception as e:
+    _aee_error = str(e)
+
 # ─── CAR competente: automática por municipio/departamento, con override manual ───
 _car_detectada = ctx.get('car')
 if not car_proyecto and _car_detectada:
@@ -1879,10 +1889,11 @@ _zv_auto, _zv_motivo = detectar_zona_vida(_bioma_ctx, _elev_ctx)
 # Orden del flujo: datos → cálculo → apoyo → exportar al final.
 # (El código de cada pestaña sigue en el mismo orden del archivo; solo cambia
 # el orden visual, así que la nota de session_state de Exportar sigue valiendo.)
-tab1, tab2, tab3, tab4, tab8, tab6, tab7, tab5 = st.tabs([
+tab1, tab2, tab3, tab9, tab4, tab8, tab6, tab7, tab5 = st.tabs([
     "📍 Contexto",
     "🌳 FCAFU",
     "📐 ATC",
+    "🦜 AEE y fauna",
     "🌱 Adicionalidad",
     "🛰️ Alertas recientes",
     "🔍 Consulta y Vedas",
@@ -2225,6 +2236,24 @@ with tab3:
 
 
 # ════════════════════════════════════════════════════════════════════════
+# TAB 9 — AEE, COBERTURAS Y FAUNA (segundo plano)
+# ════════════════════════════════════════════════════════════════════════
+_atc_por_rango = {r: v["atc_total"] for r, v in (atc_resultados or {}).items()}
+with tab9:
+    _section("AEE por rango, coberturas y fauna potencial", "🦜")
+    st.caption(
+        "Zonificación potencial del AEE (bioma del proyecto en el municipio, la subzona y la zona "
+        "hidrográfica), coberturas del AEE (IDEAM 1:100.000 y ESA WorldCover a 10 m) y fauna de GBIF con su "
+        "probabilidad de presencia en la cobertura que se va a compensar. Arranca solo al cargar el KMZ."
+    )
+    if _aee_error:
+        st.error(f"No se pudo iniciar el cálculo del AEE: {_aee_error}")
+    else:
+        aee_ui.render("aee", atc_por_rango=_atc_por_rango,
+                      prefijo_archivo=f"AEE_fauna_{ctx.get('municipio', 'proyecto').replace(' ', '_')}")
+
+
+# ════════════════════════════════════════════════════════════════════════
 # TAB 4 — ADICIONALIDAD
 # ════════════════════════════════════════════════════════════════════════
 with tab4:
@@ -2539,12 +2568,25 @@ with tab5:
         if _key_ini not in st.session_state:
             st.warning("No se pudieron obtener las iniciativas de conservación desde GEE, así que el Excel "
                        "saldrá sin ellas. Usa «Reintentar consulta» en la pestaña Contexto y vuelve a descargar.")
+        _excel_plan = _build_excel_informe(_datos_excel())
+        _salidas_aee, _trabajo_aee = aee_ui.zip_listo("aee", _atc_por_rango)
+        if _salidas_aee:
+            from core.aee_salidas import agregar_al_zip
+            st.download_button(
+                label="📦 Descargar todo (ZIP): plan, AEE, fauna, KMZ y mapas",
+                data=agregar_al_zip(_salidas_aee["zip"], {f"plan_compensacion_{nombre_mun}.xlsx": _excel_plan}),
+                file_name=f"compensacion_{nombre_mun}.zip", mime="application/zip", type="primary",
+            )
+            st.caption("Un solo ZIP con el Excel del plan, el Excel y el Word del AEE y la fauna, el KMZ con todo "
+                       "(municipio, subzona, AEE por rango, coberturas y registros GBIF), los mapas y los CSV.")
+        elif _trabajo_aee and _trabajo_aee["estado"] == "corriendo":
+            st.info(f"⏳ El AEE y la fauna se están calculando ({_trabajo_aee['avance']:.0%}). Cuando terminen, "
+                    "aquí aparecerá el ZIP con todo; mientras tanto puedes bajar el Excel del plan.")
         st.download_button(
             label="⬇️ Descargar Excel del plan de compensación",
-            data=_build_excel_informe(_datos_excel()),
+            data=_excel_plan,
             file_name=f"plan_compensacion_{nombre_mun}.xlsx",
             mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            type="primary",
         )
         st.caption(
             "Un solo libro con las tablas del formato de informe: información del proyecto (T3), "
@@ -2557,12 +2599,8 @@ with tab5:
 
     _section("Mapas y Análisis Espacial", "🗺️")
     st.info(
-        "**Mapas de áreas candidatas (R1–R6) en Google Earth Engine**\n\n"
-        "1. Abre `code.earthengine.google.com`\n"
-        "2. Pega el script del rango correspondiente\n"
-        "3. Reemplaza el asset del impacto\n"
-        "4. Run → Tasks → Exportar shapefiles a Drive\n"
-        "5. Abre en QGIS / ArcMap"
+        "Los mapas y el KMZ del AEE por rango (municipio, subzona y zona hidrográfica cortados con el bioma), "
+        "con coberturas y registros de fauna, están en la pestaña **🦜 AEE y fauna** y dentro del ZIP de arriba."
     )
 
     _section("Referencias", "📚")

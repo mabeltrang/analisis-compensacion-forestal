@@ -32,13 +32,23 @@ from config import settings
 CRS_AREA = "EPSG:9377"
 
 RANGOS = {
-    "Rango 1": {"unidad": "Municipio", "incremento": 0.0},
-    "Rango 2": {"unidad": "Subzona hidrográfica", "incremento": 0.3},
-    "Rango 3": {"unidad": "Zona hidrográfica", "incremento": 0.6},
+    "Rango 1": {"unidad": "Municipio", "incremento": 0.0, "otro_bioma": False,
+                "nombre": "Bioma del proyecto en el municipio (área de influencia)"},
+    "Rango 2": {"unidad": "Subzona hidrográfica", "incremento": 0.3, "otro_bioma": False,
+                "nombre": "Bioma del proyecto en la subzona hidrográfica"},
+    "Rango 3": {"unidad": "Zona hidrográfica", "incremento": 0.6, "otro_bioma": False,
+                "nombre": "Bioma del proyecto en la zona hidrográfica"},
+    "Rango 4": {"unidad": "Municipio", "incremento": 0.9, "otro_bioma": True,
+                "nombre": "Otros biomas en el municipio (área de influencia)"},
+    "Rango 5": {"unidad": "Subzona hidrográfica", "incremento": 0.9, "otro_bioma": True,
+                "nombre": "Otros biomas en la subzona hidrográfica"},
 }
+# Unidad geográfica de cada rango (clave en ubic["unidades"])
+UNIDAD_DE = {"Rango 1": "Municipio", "Rango 2": "Subzona", "Rango 3": "Zona",
+             "Rango 4": "Municipio", "Rango 5": "Subzona"}
 # Tolerancia de simplificación (m) al traer polígonos de Earth Engine. Crece
 # con el tamaño de la unidad para que la consulta no se vuelva enorme.
-TOLERANCIA_M = {"Rango 1": 25, "Rango 2": 60, "Rango 3": 120}
+TOLERANCIA_M = {"Rango 1": 25, "Rango 2": 60, "Rango 3": 120, "Rango 4": 25, "Rango 5": 60}
 
 # ── Tipos de cobertura ───────────────────────────────────────────────────────
 # Orden = prioridad: la primera regla que coincide gana.
@@ -183,25 +193,32 @@ def _municipio_local(geom):
     return fila["municipio"], fila["departamento"], _valida(fila.geometry)
 
 
-def ubicar(geom_proyecto):
+def ubicar(geom_proyecto, ctx=None):
     """
     Municipio, departamento, SZH, ZH y Bioma-Unidad Biótica del proyecto, con
     las geometrías de las tres unidades (shapely, EPSG:4326).
+    `ctx`: contexto ya calculado por la app principal (core.contexto); si viene,
+    se usan sus nombres de SZH, ZH y bioma para que todo sea coherente.
     """
     ee = _ee()
+    ctx = ctx or {}
     municipio, depto, geom_mun = _municipio_local(geom_proyecto)
     area = ee.Geometry(mapping(geom_proyecto))
     zh_fc = ee.FeatureCollection(settings.GEE_ASSETS["zh"])
     eco_fc = ee.FeatureCollection(settings.GEE_ASSETS["ecosistemas"])
 
-    zh_aqui = _gdf_ee(ee, zh_fc.filterBounds(area).select(["nom_zh", "nom_szh"]))
-    szh = _mayor_interseccion(zh_aqui, geom_proyecto, "nom_szh")
-    if not szh:
-        raise RuntimeError("No se encontró la subzona hidrográfica del proyecto.")
-    zh = zh_aqui.loc[zh_aqui["nom_szh"] == szh, "nom_zh"].iloc[0]
+    szh, zh = ctx.get("szh"), ctx.get("zh")
+    if not szh or not zh or "Desconocido" in (szh, zh):
+        zh_aqui = _gdf_ee(ee, zh_fc.filterBounds(area).select(["nom_zh", "nom_szh"]))
+        szh = _mayor_interseccion(zh_aqui, geom_proyecto, "nom_szh")
+        if not szh:
+            raise RuntimeError("No se encontró la subzona hidrográfica del proyecto.")
+        zh = zh_aqui.loc[zh_aqui["nom_szh"] == szh, "nom_zh"].iloc[0]
 
     eco_aqui = _gdf_ee(ee, eco_fc.filterBounds(area).select(["BIOMA_IAvH", "COBERTURA", "GRADO_TRAN"]))
-    bioma = _mayor_interseccion(eco_aqui, geom_proyecto, "BIOMA_IAvH")
+    bioma = ctx.get("bioma_principal")
+    if not bioma or bioma == "Desconocido":
+        bioma = _mayor_interseccion(eco_aqui, geom_proyecto, "BIOMA_IAvH")
     if not bioma:
         raise RuntimeError("No se encontró el Bioma-Unidad Biótica del proyecto.")
     cob_proyecto = []
@@ -217,13 +234,20 @@ def ubicar(geom_proyecto):
                       TOLERANCIA_M["Rango 3"])
     geom_szh = _valida(unary_union(zh_todo.loc[zh_todo["nom_szh"] == szh].geometry))
     geom_zh = _valida(unary_union(zh_todo.geometry))
+    if geom_szh is None or geom_szh.is_empty:
+        raise RuntimeError(f"No se pudo traer la geometría de la subzona {szh}.")
     return {
         "municipio": municipio, "departamento": depto, "szh": szh, "zh": zh, "bioma": bioma,
         "coberturas_proyecto": cob_proyecto,
-        "unidades": {"Rango 1": (f"Municipio de {municipio}", geom_mun),
-                     "Rango 2": (f"Subzona hidrográfica {szh}", geom_szh),
-                     "Rango 3": (f"Zona hidrográfica {zh}", geom_zh)},
+        "unidades": {"Municipio": (f"Municipio de {municipio}", geom_mun),
+                     "Subzona": (f"Subzona hidrográfica {szh}", geom_szh),
+                     "Zona": (f"Zona hidrográfica {zh}", geom_zh)},
     }
+
+
+def unidad(ubic, rango):
+    """(nombre, geometría) de la unidad geográfica de un rango."""
+    return ubic["unidades"][UNIDAD_DE[rango]]
 
 
 def zona_aee(ubic, rango):
@@ -233,13 +257,13 @@ def zona_aee(ubic, rango):
     GeoDataFrame de coberturas y la tabla de áreas.
     """
     ee = _ee()
-    nombre_unidad, geom_unidad = ubic["unidades"][rango]
+    nombre_unidad, geom_unidad = unidad(ubic, rango)
     tol = TOLERANCIA_M[rango]
     unidad_ee = ee.Geometry(mapping(geom_unidad.simplify(tol / 111_000)))
+    filtro = (ee.Filter.neq if RANGOS[rango]["otro_bioma"] else ee.Filter.eq)("BIOMA_IAvH", ubic["bioma"])
     fc = (ee.FeatureCollection(settings.GEE_ASSETS["ecosistemas"])
-          .filterBounds(unidad_ee)
-          .filter(ee.Filter.eq("BIOMA_IAvH", ubic["bioma"]))
-          .select(["COBERTURA", "GRADO_TRAN"]))
+          .filterBounds(unidad_ee).filter(filtro)
+          .select(["COBERTURA", "GRADO_TRAN", "BIOMA_IAvH"]))
     eco = _gdf_ee(ee, fc, tol)
     return armar_zona(eco, geom_unidad, nombre_unidad, rango)
 
@@ -311,3 +335,97 @@ def sugerir_objetivo(nombres_cobertura, coberturas_proyecto=()):
             return hits
     return [n for n in nombres if coincide(n, "pastos limpios")] or \
            [n for n in nombres if tipo_cobertura(n).startswith("Pastos")]
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# Cobertura a 10 m (ESA WorldCover 2021) para afinar el mapa 1:100.000
+# ═════════════════════════════════════════════════════════════════════════════
+WORLDCOVER = "ESA/WorldCover/v200"
+CLASES_10M = {
+    10: ("Árboles", "#006400"), 20: ("Arbustal", "#ffbb22"), 30: ("Pastizal / pastos", "#ffff4c"),
+    40: ("Cultivos", "#f096ff"), 50: ("Construido", "#fa0000"), 60: ("Suelo desnudo", "#b4b4b4"),
+    70: ("Nieve", "#f0f0f0"), 80: ("Agua", "#0064c8"), 90: ("Humedal herbáceo", "#0096a0"),
+    95: ("Manglar", "#00cf75"), 100: ("Musgos y líquenes", "#fae6a0"),
+}
+# Clases de 10 m que confirman cada tipo de cobertura 1:100.000
+COMPATIBLE_10M = {
+    "Pastos limpios": {30, 40, 60}, "Pastos": {30, 40, 60}, "Cultivos y mosaicos agrícolas": {30, 40, 60},
+    "Áreas abiertas sin vegetación": {30, 60}, "Pastos arbolados o enmalezados": {10, 20, 30, 40},
+    "Mosaicos con espacios naturales": {10, 20, 30, 40}, "Vegetación secundaria y arbustales": {10, 20, 30},
+    "Bosque": {10, 20, 95}, "Herbazales y sabanas naturales": {20, 30, 90}, "Agua y humedales": {80, 90, 95},
+    "Áreas artificializadas": {50, 60},
+}
+ESCALA_10M = {"Rango 1": 10, "Rango 2": 20, "Rango 3": 40, "Rango 4": 10, "Rango 5": 20}
+
+
+def _wc(ee):
+    return ee.ImageCollection(WORLDCOVER).first().select("Map")
+
+
+def _areas_10m(ee, geom, escala):
+    img = ee.Image.pixelArea().divide(10000).addBands(_wc(ee))
+    r = img.reduceRegion(ee.Reducer.sum().group(1, "clase"), ee.Geometry(mapping(geom)), escala,
+                         maxPixels=1e11, tileScale=4).getInfo()
+    return {int(g["clase"]): g["sum"] for g in r.get("groups", [])}
+
+
+def tabla_10m(areas):
+    total = sum(areas.values()) or 1
+    filas = [{"Clase (10 m)": CLASES_10M.get(k, (str(k),))[0], "Área (ha)": round(v, 1),
+              "%": round(v / total * 100, 1)} for k, v in sorted(areas.items(), key=lambda x: -x[1])]
+    return pd.DataFrame(filas)
+
+
+def detalle_10m(zona, objetivos=()):
+    """
+    Composición a 10 m del AEE y de la cobertura objetivo (p. ej. cuánto de los
+    'pastos limpios' 1:100.000 es en realidad árboles). Devuelve dict de tablas.
+    """
+    ee = _ee()
+    escala = ESCALA_10M.get(zona["rango"], 20)
+    tol = escala / 111_000
+    salida = {"AEE": tabla_10m(_areas_10m(ee, zona["geom"].simplify(tol), escala))}
+    obj = coberturas_objetivo(zona, objetivos)
+    if not obj.empty:
+        g = _valida(unary_union(obj.geometry)).simplify(tol)
+        salida["Cobertura objetivo"] = tabla_10m(_areas_10m(ee, g, escala))
+    return salida
+
+
+def muestrear_10m(pts, lote=4000):
+    """Clase de 10 m en cada registro (columna 'clase_10m'); None si falla."""
+    pts = pts.copy()
+    pts["clase_10m"] = None
+    if pts.empty:
+        return pts
+    ee = _ee()
+    img = _wc(ee).rename("clase")
+    valores = {}
+    filas = list(zip(pts.index, pts["lon"], pts["lat"]))
+    for i in range(0, len(filas), lote):
+        fc = ee.FeatureCollection([ee.Feature(ee.Geometry.Point([float(x), float(y)]), {"i": int(k)})
+                                   for k, x, y in filas[i:i + lote]])
+        res = img.reduceRegions(fc, ee.Reducer.first().setOutputs(["clase"]), 10)
+        ids, clases = ee.List([res.aggregate_array("i"), res.aggregate_array("clase")]).getInfo()
+        valores.update(dict(zip(ids, clases)))
+    pts["clase_10m"] = [valores.get(int(k)) for k in pts.index]
+    return pts
+
+
+def miniatura_10m(geom, ancho=2048):
+    """
+    PNG transparente de WorldCover recortado a `geom` y su caja (oeste, sur, este,
+    norte) en EPSG:4326, para superponer en mapas y en el KMZ.
+    """
+    import requests
+    ee = _ee()
+    x0, y0, x1, y1 = geom.bounds
+    clases = sorted(CLASES_10M)
+    img = (_wc(ee).remap(clases, list(range(len(clases))))
+           .visualize(min=0, max=len(clases) - 1, palette=[CLASES_10M[c][1] for c in clases])
+           .clip(ee.Geometry(mapping(geom.simplify((x1 - x0) / ancho)))))
+    url = img.getThumbURL({"region": ee.Geometry.Rectangle([x0, y0, x1, y1], None, False),
+                           "dimensions": ancho, "format": "png", "crs": "EPSG:4326"})
+    r = requests.get(url, timeout=180)
+    r.raise_for_status()
+    return r.content, (x0, y0, x1, y1)
