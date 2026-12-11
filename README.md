@@ -51,7 +51,7 @@ docs/                          Notas de cambios anteriores
 
 ## Uso local
 
-Requiere Python 3.11 y una cuenta de servicio de Earth Engine con acceso al proyecto `ndvi-restauracion`.
+Requiere Python 3.11 o superior (probado en 3.11 y 3.14) y una cuenta de servicio de Earth Engine con acceso al proyecto `ndvi-restauracion`.
 
 ```bash
 python -m venv .venv
@@ -70,7 +70,7 @@ Pruebas: `pip install pytest` y `python -m pytest -q tests`. GitHub Actions las 
 
 **Streamlit Community Cloud** (actual):
 
-1. *New app* → repo `analisis-compensacion-forestal`, rama `main`, archivo `app.py`, Python 3.11.
+1. *New app* → repo `analisis-compensacion-forestal`, rama `main`, archivo `app.py` (sirve la versión de Python por defecto).
 2. *Settings → Secrets*: pegar el contenido de `.streamlit/secrets.toml.example` con las credenciales reales.
 3. Cada push a `main` redespliega la app. Las páginas de `pages/` aparecen solas en la barra lateral.
 

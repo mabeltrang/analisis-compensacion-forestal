@@ -1,20 +1,18 @@
 # Interfaz
 streamlit>=1.46
-streamlit-folium>=0.22
 folium>=0.17
 
-# Datos y geometría
+# Datos y geometría (geopandas lee KML y FlatGeobuf con pyogrio, que trae GDAL
+# dentro de la rueda; no usar fiona: en Python 3.13+ intenta compilar y exige GDAL)
 pandas>=2.1
 geopandas>=1.0
 shapely>=2.0
 pyogrio>=0.9
-fiona>=1.9
 pyproj>=3.6
 lxml>=5.0
 
 # Earth Engine
 earthengine-api>=1.0
-geemap>=0.32
 
 # Mapas e informes
 matplotlib>=3.8
