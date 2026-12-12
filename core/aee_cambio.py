@@ -1,20 +1,16 @@
 # -*- coding: utf-8 -*-
 """
-Cambio de coberturas en el AEE: Esri Land Cover 10 m por año, cobertura natural
-del IDEAM 1:100.000 y Hansen (dosel en 2000 y pérdida por año, la misma fuente
-de la tasa BAU de la adicionalidad).
+Cobertura y pérdida de bosque en el AEE, para mapas con el formato de Unergy:
 
-    calcular(zona)  → imágenes y tablas (Earth Engine)
-    figura(...)     → panel 2 × 3 como la comparación del informe
+- Esri Land Cover 10 m del último año (2024).
+- Cobertura natural del IDEAM 1:100.000.
+- Hansen: bosque en 2000 (dosel > umbral) y lo que se perdió de ese bosque por periodo, la misma
+  fuente de la tasa BAU de la adicionalidad.
+
+    calcular(zona)  → imágenes (Earth Engine) y tablas
 """
-import io
 import math
 
-import geopandas as gpd
-import matplotlib
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
-from matplotlib.patches import Patch
 import pandas as pd
 
 from core import aee
@@ -26,10 +22,25 @@ CLASES_ESRI = {
     5: ("Cultivos", "#FFDB5C"), 7: ("Área construida", "#ED022A"), 8: ("Suelo desnudo", "#A59B8F"),
     9: ("Nieve", "#F2FAFF"), 10: ("Nubes", "#C8C8C8"), 11: ("Pastizal/matorral", "#C0B34B"),
 }
-ANIOS_ESRI = (2017, 2022, 2024)
+ANIO_ESRI = 2024
 # Tipos IDEAM que cuentan como cobertura natural (bosque, arbustal, herbazal, vegetación secundaria)
 NATURALES = {"Bosque", "Vegetación secundaria y arbustales", "Herbazales y sabanas naturales"}
+COLOR_NATURAL, COLOR_NO_NATURAL = "#1b5e20", "#e8e0c8"
 PRIMER_ANIO_HANSEN = 2001
+COLOR_BOSQUE = "#1a9641"
+COLORES_PERIODO = ["#ffffb2", "#fecc5c", "#fd8d3c", "#f03b20", "#bd0026"]
+
+
+def ultimo_anio_hansen():
+    p = HANSEN_DATASET.split("_")
+    return int(p[-3]) if len(p) >= 3 and p[-3].isdigit() else 2024
+
+
+def periodos(ultimo=None):
+    """[(desde, hasta)] de cinco años; el último llega hasta el último año de Hansen."""
+    ultimo = ultimo or ultimo_anio_hansen()
+    out = [(a, a + 4) for a in range(PRIMER_ANIO_HANSEN, ultimo + 1, 5)]
+    return [(d, min(h, ultimo)) for d, h in out]
 
 
 def _thumb(ee, img, geom, ancho):
@@ -43,63 +54,59 @@ def _thumb(ee, img, geom, ancho):
     return r.content
 
 
-def _anios_esri(ee, region, pedidos):
-    """Años pedidos que tiene la colección de Esri sobre la zona (si falta uno, el más cercano)."""
+def _anio_esri(ee, region, pedido):
+    """El año pedido si la colección lo tiene sobre la zona; si no, el más cercano."""
     col = ee.ImageCollection(ESRI).filterBounds(region)
     candidatos = list(range(2017, 2027))
     n = ee.Dictionary.fromLists([str(a) for a in candidatos],
                                 [col.filterDate(f"{a}-01-01", f"{a}-12-31").size() for a in candidatos]).getInfo()
     disp = [a for a in candidatos if n.get(str(a), 0) > 0]
-    if not disp:
-        return []
-    return sorted({min(disp, key=lambda d: abs(d - a)) for a in pedidos})
+    return min(disp, key=lambda d: abs(d - pedido)) if disp else None
 
 
-def _esri(ee, anio):
-    return (ee.ImageCollection(ESRI).filterDate(f"{anio}-01-01", f"{anio}-12-31").mosaic()
-            .select(0).rename("clase"))
-
-
-def calcular(zona, anios=ANIOS_ESRI, ancho=1200):
+def calcular(zona, anio=ANIO_ESRI, ancho=1600):
     ee = aee._ee()
     geom = zona["geom"]
     escala = aee.ESCALA_10M.get(zona["rango"], 20)
     region = aee.geom_ee(ee, geom, escala / 111_000)
     area = ee.Image.pixelArea().divide(10000)
-    salida = {"bounds": geom.bounds, "esri": {}, "avisos": []}
+    x0, y0, x1, y1 = geom.bounds
+    ancho_m = (x1 - x0) * 111_320 * math.cos(math.radians((y0 + y1) / 2))
+    salida = {"bounds": geom.bounds, "esri": None, "anio_esri": None}
 
-    # Esri 10 m por año
-    clases = sorted(CLASES_ESRI)
-    filas = {}
-    for anio in _anios_esri(ee, region, anios):
-        img = _esri(ee, anio)
+    # Esri 10 m del último año
+    anio = _anio_esri(ee, region, anio)
+    t = pd.DataFrame(columns=["Clase Esri 10 m", "Área (ha)", "%"])
+    if anio:
+        clases = sorted(CLASES_ESRI)
+        img = (ee.ImageCollection(ESRI).filterDate(f"{anio}-01-01", f"{anio}-12-31").mosaic()
+               .select(0).rename("clase"))
         vis = img.remap(clases, list(range(len(clases)))).visualize(
             min=0, max=len(clases) - 1, palette=[CLASES_ESRI[c][1] for c in clases])
-        salida["esri"][anio] = _thumb(ee, vis, geom, ancho)
+        salida["esri"], salida["anio_esri"] = _thumb(ee, vis, geom, ancho), anio
         g = area.addBands(img).reduceRegion(ee.Reducer.sum().group(1, "clase"), region, escala,
                                             maxPixels=1e11, tileScale=4).getInfo()
-        filas[anio] = {CLASES_ESRI.get(int(x["clase"]), (str(x["clase"]),))[0]: x["sum"]
-                       for x in g.get("groups", [])}
-    t = pd.DataFrame(filas).fillna(0).round(1)
-    if not t.empty:
-        t.index.name = "Clase Esri 10 m"
-        t.columns = [f"{c} (ha)" for c in t.columns]
-        if t.shape[1] > 1:
-            t["Cambio (ha)"] = (t.iloc[:, -1] - t.iloc[:, 0]).round(1)
-        t = t.reset_index()
+        filas = [(CLASES_ESRI.get(int(x["clase"]), (str(x["clase"]),))[0], x["sum"]) for x in g.get("groups", [])]
+        if filas:
+            t = pd.DataFrame(filas, columns=["Clase Esri 10 m", "Área (ha)"]).sort_values("Área (ha)", ascending=False)
+            t["%"] = (t["Área (ha)"] / t["Área (ha)"].sum() * 100).round(1)
+            t["Área (ha)"] = t["Área (ha)"].round(1)
     salida["tabla_esri"] = t
 
-    # Hansen: dosel en 2000 y pérdida por año (solo donde había bosque, como en la tasa BAU)
-    h = ee.Image(HANSEN_DATASET)
-    dosel = h.select("treecover2000")
-    salida["treecover"] = _thumb(ee, dosel.updateMask(dosel.gt(0)).visualize(
-        min=0, max=100, palette=["#f7fcf5", "#c7e9c0", "#74c476", "#238b45", "#00441b"]), geom, ancho)
-    perdida = h.select("lossyear").updateMask(h.select("lossyear").gt(0))
-    ultimo = int(HANSEN_DATASET.split("_")[-3]) if HANSEN_DATASET.split("_")[-3].isdigit() else 2024
+    # Hansen: bosque en 2000 y pérdida de ese bosque por periodo. Un píxel de pérdida mide 30 m; a la escala
+    # de un AEE de miles de hectáreas se pierde en la imagen, así que en el mapa se engrosa (solo visual).
+    ultimo = ultimo_anio_hansen()
     salida["ultimo_hansen"] = ultimo
-    salida["lossyear"] = _thumb(ee, perdida.visualize(min=1, max=ultimo - 2000, palette=[
-        "#0d0887", "#6a00a8", "#b12a90", "#e16462", "#fca636", "#f0f921"]), geom, ancho)
-    bosque = dosel.gt(TREECOVER_UMBRAL)
+    h = ee.Image(HANSEN_DATASET)
+    bosque = h.select("treecover2000").gt(TREECOVER_UMBRAL)
+    loss = h.select("lossyear").updateMask(bosque).updateMask(h.select("lossyear").gt(0))
+    periodo = loss.subtract(1).divide(5).floor().add(1).min(len(periodos(ultimo))).toInt()
+    radio = max(45, ancho_m / 1250 * 2)
+    periodo_vis = periodo.unmask(0).focalMax(radio, "circle", "meters").selfMask()
+    pal = COLORES_PERIODO[-len(periodos(ultimo)):]
+    img_h = (bosque.selfMask().visualize(palette=[COLOR_BOSQUE])
+             .blend(periodo_vis.visualize(min=1, max=len(pal), palette=pal)))
+    salida["hansen"] = _thumb(ee, img_h, geom, ancho)
     g = (area.updateMask(bosque).addBands(h.select("lossyear").updateMask(bosque))
          .reduceRegion(ee.Reducer.sum().group(1, "anio"), region, 30, maxPixels=1e11, tileScale=4).getInfo())
     por_anio = {int(x["anio"]): x["sum"] for x in g.get("groups", [])}
@@ -107,6 +114,16 @@ def calcular(zona, anios=ANIOS_ESRI, ancho=1200):
     perd = [{"Año": 2000 + a, "Pérdida de bosque (ha)": round(v, 2)} for a, v in sorted(por_anio.items()) if a > 0]
     salida["tabla_perdida"] = pd.DataFrame(perd, columns=["Año", "Pérdida de bosque (ha)"])
     return salida
+
+
+def tabla_periodos(c):
+    """Pérdida de bosque sumada por periodo de cinco años (la leyenda del mapa)."""
+    tp = c.get("tabla_perdida", pd.DataFrame())
+    filas = []
+    for d, h in periodos(c.get("ultimo_hansen")):
+        v = float(tp[(tp["Año"] >= d) & (tp["Año"] <= h)]["Pérdida de bosque (ha)"].sum()) if not tp.empty else 0.0
+        filas.append({"Periodo": f"{d}–{h}", "Pérdida de bosque (ha)": round(v, 1)})
+    return pd.DataFrame(filas)
 
 
 def natural_ideam(zona):
@@ -128,91 +145,18 @@ def resumen_texto(zona, c):
               "cobertura natural (bosque, arbustal, herbazal o vegetación secundaria)."]
     if c.get("bosque_2000_ha"):
         anios = f"{PRIMER_ANIO_HANSEN}-{c.get('ultimo_hansen', '')}"
-        frases.append(f"Hansen et al. (2013) registra {aee_fmt(c['bosque_2000_ha'], 0)} ha con dosel mayor a "
-                      f"{TREECOVER_UMBRAL} % en el año 2000 y una pérdida de {aee_fmt(total_perd, 1)} ha en "
-                      f"{anios} dentro del AEE.")
+        frases.append(f"Según Hansen et al. (2013), en el año 2000 el AEE tenía {aee_fmt(c['bosque_2000_ha'], 0)} ha "
+                      f"de bosque (píxeles de 30 m con más del {TREECOVER_UMBRAL} % de dosel arbóreo) y de ese bosque "
+                      f"se perdieron {aee_fmt(total_perd, 1)} ha en {anios}.")
         if not tp.empty:
             peor = tp.sort_values("Pérdida de bosque (ha)", ascending=False).iloc[0]
             frases.append(f"El año con más pérdida fue {int(peor['Año'])} ({aee_fmt(peor['Pérdida de bosque (ha)'], 1)} ha).")
     te = c.get("tabla_esri", pd.DataFrame())
-    if not te.empty and "Cambio (ha)" in te.columns:
-        arb = te[te["Clase Esri 10 m"] == "Árboles"]
-        if not arb.empty:
-            cols = [x for x in te.columns if x.endswith("(ha)") and x != "Cambio (ha)"]
-            a0, a1 = cols[0].split()[0], cols[-1].split()[0]
-            cambio = float(arb["Cambio (ha)"].iloc[0])
-            frases.append(f"Con Esri Land Cover (10 m), el área de árboles pasó de {aee_fmt(arb[cols[0]].iloc[0], 0)} "
-                          f"ha en {a0} a {aee_fmt(arb[cols[-1]].iloc[0], 0)} ha en {a1} "
-                          f"({'+' if cambio >= 0 else ''}{aee_fmt(cambio, 0)} ha).")
+    if not te.empty and c.get("anio_esri"):
+        top = ", ".join(f"{r['Clase Esri 10 m'].lower()} {aee_fmt(r['%'])} %" for _, r in te.head(3).iterrows())
+        frases.append(f"Con Esri Land Cover 10 m ({c['anio_esri']}), el AEE se reparte en {top}.")
     return frases
 
 
 def aee_fmt(x, dec=1):
     return f"{x:,.{dec}f}".replace(",", "X").replace(".", ",").replace("X", ".")
-
-
-def figura(res, rango, c, titulo=""):
-    """Panel 2 × 3: Esri por año, IDEAM natural, Hansen dosel 2000 y pérdida por año."""
-    z = res["zonas"][rango]
-    x0, y0, x1, y1 = c["bounds"]
-    ext = (x0, x1, y0, y1)
-    cx, cy = res["geom"].centroid.x, res["geom"].centroid.y
-    asp = 1 / math.cos(math.radians((y0 + y1) / 2))
-    fig, ejes = plt.subplots(2, 3, figsize=(15, 12.5))
-    fig.subplots_adjust(left=0.02, right=0.98, top=0.92, bottom=0.12, wspace=0.08, hspace=0.30)
-    fig.suptitle(titulo or f"AEE {rango} (~{aee_fmt(z['ha'], 0)} ha) · círculo magenta = proyecto",
-                 fontsize=14, y=0.975)
-
-    def marco(ax, sub):
-        ax.set_xlim(x0, x1)
-        ax.set_ylim(y0, y1)
-        ax.set_aspect(asp, adjustable="box")
-        ax.set_xlabel("")
-        ax.set_ylabel("")
-        ax.set_xticks([])
-        ax.set_yticks([])
-        ax.set_title(sub, fontsize=11)
-        ax.plot(cx, cy, "o", ms=13, mfc="none", mec="#ff00ff", mew=2.5, zorder=9)
-
-    anios = sorted(c["esri"])[:3]
-    for i in range(3):
-        ax = ejes[0][i]
-        if i < len(anios):
-            ax.imshow(plt.imread(io.BytesIO(c["esri"][anios[i]])), extent=ext, interpolation="nearest")
-            marco(ax, f"Esri 10 m · {anios[i]}")
-        else:
-            ax.axis("off")
-    presentes = set(c["tabla_esri"]["Clase Esri 10 m"]) if not c["tabla_esri"].empty else set()
-    fig.legend(handles=[Patch(color=col, label=n) for n, col in CLASES_ESRI.values() if n in presentes],
-               loc="center", bbox_to_anchor=(0.5, 0.515), ncol=5, fontsize=9, frameon=False)
-
-    ax = ejes[1][0]
-    pct, nat = natural_ideam(z)
-    gpd.GeoSeries([z["geom"]], crs=4326).plot(ax=ax, color="#e8e0c8", lw=0)
-    if not nat.empty:
-        nat.plot(ax=ax, color="#1b5e20", lw=0)
-    marco(ax, f"IDEAM (1:100.000) · cobertura natural = {aee_fmt(pct)} %")
-    ax.legend(handles=[Patch(color="#1b5e20", label="Natural (bosque, arbustal, herbazal, veg. secundaria)"),
-                       Patch(color="#e8e0c8", label="No natural")],
-              loc="upper left", bbox_to_anchor=(-0.05, -0.01), fontsize=8.5, frameon=False)
-
-    ax = ejes[1][1]
-    ax.imshow(plt.imread(io.BytesIO(c["treecover"])), extent=ext, interpolation="nearest")
-    marco(ax, "Hansen · cobertura arbórea 2000 (% de dosel)")
-
-    ax = ejes[1][2]
-    gpd.GeoSeries([z["geom"]], crs=4326).plot(ax=ax, color="#efefef", lw=0)
-    ax.imshow(plt.imread(io.BytesIO(c["lossyear"])), extent=ext, interpolation="nearest")
-    ultimo = c.get("ultimo_hansen", 2024)
-    marco(ax, f"Hansen · pérdida arbórea {PRIMER_ANIO_HANSEN}–{ultimo} (año)")
-    sm = plt.cm.ScalarMappable(cmap="plasma", norm=plt.Normalize(PRIMER_ANIO_HANSEN, ultimo))
-    p = ax.get_position()
-    cb = fig.colorbar(sm, cax=fig.add_axes([p.x0, 0.075, p.width, 0.015]), orientation="horizontal")
-    cb.set_label("Año de pérdida", fontsize=9)
-    cb.ax.tick_params(labelsize=8)
-    fig.text(0.5, 0.01, "Fuentes: Esri Land Cover 10 m (Impact Observatory, Sentinel-2) · Mapa de Ecosistemas "
-             "IDEAM 2017 · Hansen et al. (2013) Global Forest Change", ha="center", fontsize=8, color="#555")
-    buf = io.BytesIO()
-    fig.savefig(buf, format="jpg", dpi=150, pil_kwargs={"quality": 90})
-    plt.close(fig)
-    return buf.getvalue()

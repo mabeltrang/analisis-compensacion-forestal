@@ -304,15 +304,20 @@ def render(key, atc_por_rango=None, prefijo_archivo=None):
             c = res.get("cambio", {}).get(r)
             if c:
                 from core import aee_cambio
-                st.markdown("**Pérdida de bosque (Hansen) y cambio de coberturas (Esri 10 m)**")
+                st.markdown("**Cobertura natural y pérdida de bosque (Hansen, Esri 10 m)**")
                 for frase in aee_cambio.resumen_texto(z, c):
                     st.caption(frase)
-                if f"cambio {r}" in s["mapas"]:
-                    st.image(s["mapas"][f"cambio {r}"])
-                c1, c2 = st.columns(2)
-                if not c["tabla_esri"].empty:
-                    c1.dataframe(c["tabla_esri"], hide_index=True, width="stretch")
-                c2.dataframe(c["tabla_perdida"], hide_index=True, width="stretch", height=260)
+                for clave, tabla in (("hansen", aee_cambio.tabla_periodos(c)), ("esri", c["tabla_esri"]),
+                                     ("natural", None)):
+                    if f"{clave} {r}" not in s["mapas"]:
+                        continue
+                    c1, c2 = st.columns([3, 2])
+                    c1.image(s["mapas"][f"{clave} {r}"])
+                    if tabla is not None and not tabla.empty:
+                        c2.dataframe(tabla, hide_index=True, width="stretch")
+                    if clave == "hansen":
+                        with c2.expander("Pérdida por año"):
+                            st.dataframe(c["tabla_perdida"], hide_index=True, width="stretch")
 
     if F is None:
         return res

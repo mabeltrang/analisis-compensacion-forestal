@@ -79,6 +79,9 @@ FUENTES = {
     "10m": "ESA WorldCover 2021 v200 (10 m); Mapa de Ecosistemas IDEAM 2017",
     "fauna": "GBIF.org; Mapa de Ecosistemas IDEAM 2017",
     "proyecto": "KMZ del proyecto; Mapa de Ecosistemas IDEAM 2017",
+    "esri": "Esri Land Cover 10 m (Impact Observatory, Sentinel-2); Mapa de Ecosistemas IDEAM 2017",
+    "natural": "Mapa de Ecosistemas IDEAM et al. 2017 (1:100.000, Corine Land Cover)",
+    "hansen": "Hansen et al. (2013) Global Forest Change v1.13 (30 m); Mapa de Ecosistemas IDEAM 2017",
 }
 
 
@@ -290,6 +293,74 @@ def mapa_concordancia(res, rango, fondo=True, info=None):
     return _guardar(fig)
 
 
+def mapa_esri(res, rango, fondo=True, info=None):
+    """Coberturas Esri Land Cover 10 m del último año dentro del AEE."""
+    c = res.get("cambio", {}).get(rango) or {}
+    if not c.get("esri"):
+        return None
+    x0, y0, x1, y1 = c["bounds"]
+    z = res["zonas"][rango]
+    fig, ax = _lienzo(res, info)
+    ax.imshow(plt.imread(io.BytesIO(c["esri"])), extent=(x0, x1, y0, y1), zorder=3, interpolation="nearest")
+    t = c["tabla_esri"]
+    pct = dict(zip(t["Clase Esri 10 m"], t["%"])) if not t.empty else {}
+    h = [Patch(color=col, label=f"{n} ({_fmt(pct[n])} %)") for n, col in aee_cambio.CLASES_ESRI.values() if n in pct]
+    h += _referencias(ax, res, rango)
+    h.append(_proyecto(ax, res))
+    _leyenda(ax, h)
+    _decorar(ax, z["geom_unidad"].bounds, f"AEE {rango}: coberturas Esri 10 m {c['anio_esri']}",
+             f"{nombre_area(res, rango)} · {_fmt(z['ha'], 0)} ha", fondo, FUENTES["esri"])
+    return _guardar(fig)
+
+
+def mapa_natural(res, rango, fondo=True, info=None):
+    """Cobertura natural y no natural del AEE según el IDEAM 1:100.000."""
+    z = res["zonas"][rango]
+    if z["coberturas"].empty:
+        return None
+    pct, nat = aee_cambio.natural_ideam(z)
+    fig, ax = _lienzo(res, info)
+    gpd.GeoSeries([z["geom"]], crs=4326).plot(ax=ax, color=aee_cambio.COLOR_NO_NATURAL, lw=0, zorder=2)
+    if not nat.empty:
+        nat.plot(ax=ax, color=aee_cambio.COLOR_NATURAL, lw=0, zorder=3)
+    h = [Patch(color=aee_cambio.COLOR_NATURAL, label=f"Natural: bosque, arbustal, herbazal, vegetación "
+                                                     f"secundaria ({_fmt(pct)} %)"),
+         Patch(color=aee_cambio.COLOR_NO_NATURAL, label=f"No natural ({_fmt(100 - pct)} %)")]
+    h += _referencias(ax, res, rango)
+    h.append(_proyecto(ax, res))
+    _leyenda(ax, h)
+    _decorar(ax, z["geom_unidad"].bounds, f"AEE {rango}: cobertura natural IDEAM 1:100.000",
+             f"{nombre_area(res, rango)} · {_fmt(z['ha'], 0)} ha", fondo, FUENTES["natural"])
+    return _guardar(fig)
+
+
+def mapa_hansen(res, rango, fondo=True, info=None):
+    """Bosque en 2000 (Hansen) y la pérdida de ese bosque por periodo: base de la tasa BAU."""
+    c = res.get("cambio", {}).get(rango) or {}
+    if not c.get("hansen"):
+        return None
+    x0, y0, x1, y1 = c["bounds"]
+    z = res["zonas"][rango]
+    fig, ax = _lienzo(res, info)
+    gpd.GeoSeries([z["geom"]], crs=4326).plot(ax=ax, color="white", alpha=0.55, lw=0, zorder=2)
+    ax.imshow(plt.imread(io.BytesIO(c["hansen"])), extent=(x0, x1, y0, y1), zorder=3, interpolation="nearest")
+    tp = aee_cambio.tabla_periodos(c)
+    total = float(tp["Pérdida de bosque (ha)"].sum())
+    pal = aee_cambio.COLORES_PERIODO[-len(tp):]
+    h = [Patch(color=aee_cambio.COLOR_BOSQUE,
+               label=f"Bosque en 2000, dosel > {aee_cambio.TREECOVER_UMBRAL} % ({_fmt(c['bosque_2000_ha'], 0)} ha)"),
+         Patch(color="none", label="PÉRDIDA DE ESE BOSQUE")]
+    h += [Patch(color=col, label=f"{f['Periodo']}: {_fmt(f['Pérdida de bosque (ha)'])} ha")
+          for col, (_, f) in zip(pal, tp.iterrows())]
+    h += _referencias(ax, res, rango)
+    h.append(_proyecto(ax, res))
+    _leyenda(ax, h)
+    _decorar(ax, z["geom_unidad"].bounds, f"AEE {rango}: bosque 2000 y pérdida de bosque (Hansen)",
+             f"{_fmt(total)} ha perdidas en {aee_cambio.PRIMER_ANIO_HANSEN}–{c['ultimo_hansen']}; pérdida "
+             "resaltada para que se vea a esta escala", fondo, FUENTES["hansen"])
+    return _guardar(fig)
+
+
 def mapa_proyecto(res, fondo=True, info=None):
     """Ecosistemas del proyecto: polígono y coberturas del KMZ sobre imagen satelital."""
     cobs = res.get("coberturas_proyecto_geom") or {}
@@ -324,13 +395,10 @@ def todos_los_mapas(res, F=None, objetivos=(), fondo=True, info=None):
         mc = mapa_concordancia(res, r, fondo, info)
         if mc:
             mapas[f"concordancia {r}"] = mc
-        if r in res.get("cambio", {}):
-            try:
-                tit = (f"{info['proyecto']} · " if info and info.get("proyecto") else "") + \
-                    f"AEE {r} (~{_fmt(res['zonas'][r]['ha'], 0)} ha) · círculo magenta = proyecto"
-                mapas[f"cambio {r}"] = aee_cambio.figura(res, r, res["cambio"][r], tit)
-            except Exception:
-                pass
+        for clave, fn in (("esri", mapa_esri), ("natural", mapa_natural), ("hansen", mapa_hansen)):
+            m = fn(res, r, fondo, info)
+            if m:
+                mapas[f"{clave} {r}"] = m
     if F:
         mapas["fauna"] = mapa_fauna(res, F, fondo, info)
     return mapas
@@ -647,8 +715,9 @@ def excel(res, objetivos, F=None, atc_por_rango=None):
         c = res.get("cambio", {}).get(r)
         if c:
             if not c["tabla_esri"].empty:
-                hojas[f"Cambio Esri 10m {r}"] = c["tabla_esri"]
+                hojas[f"Esri 10m {c['anio_esri']} {r}"] = c["tabla_esri"]
             hojas[f"Pérdida Hansen {r}"] = c["tabla_perdida"]
+            hojas[f"Hansen periodos {r}"] = aee_cambio.tabla_periodos(c)
     if res.get("cruce"):
         hojas["Homologación IDEAM-ESA"] = aee.tabla_homologacion()
     if F:
@@ -951,10 +1020,14 @@ def word(res, objetivos, mapas, F=None, atc_por_rango=None):
             _tabla(doc, res["cruce"][r][1], letra=7)
         c = res.get("cambio", {}).get(r)
         if c:
-            doc.add_heading(f"Pérdida de bosque y cambio de coberturas ({r})", 3)
+            doc.add_heading(f"Cobertura natural y pérdida de bosque ({r})", 3)
             doc.add_paragraph(" ".join(aee_cambio.resumen_texto(z, c)))
-            figura(f"cambio {r}", f"Coberturas Esri 10 m por año, cobertura natural del IDEAM y pérdida arbórea "
-                                  f"de Hansen en el AEE del {r.lower()}.")
+            figura(f"natural {r}", f"Cobertura natural según el IDEAM 1:100.000 en el AEE del {r.lower()}.")
+            figura(f"esri {r}", f"Coberturas Esri Land Cover 10 m ({c.get('anio_esri')}) en el AEE del {r.lower()}.")
+            figura(f"hansen {r}", f"Bosque en 2000 y pérdida de bosque por periodo (Hansen) en el AEE del "
+                                  f"{r.lower()}.")
+            titulo_tabla(f"Pérdida de bosque por periodo según Hansen ({r}).")
+            _tabla(doc, aee_cambio.tabla_periodos(c))
 
     doc.add_heading("3. Implicaciones para la siembra", 1)
     doc.add_paragraph(

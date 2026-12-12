@@ -34,9 +34,10 @@ IDEAM por rango, cobertura a 10 m, concordancia IDEAM frente a 10 m y registros 
   cobertura IDEAM (Corine Land Cover) del AEE, con una tabla de homologación (qué clases de 10 m confirman cada
   tipo CLC), el porcentaje que concuerda y un mapa de dónde difiere (árboles donde el IDEAM dice pastos, pastos
   donde dice bosque...). La cobertura válida es la del IDEAM; la de 10 m da el detalle.
-- **Cambio** (`core/aee_cambio.py`): Esri Land Cover 10 m por año (2017, 2022, 2024), cobertura natural del IDEAM
-  y Hansen (dosel en 2000 y pérdida por año, la misma fuente de la tasa BAU), en una figura de seis paneles y
-  tablas por año.
+- **Pérdida de bosque** (`core/aee_cambio.py`), en planchas: Esri Land Cover 10 m 2024, cobertura natural
+  del IDEAM y Hansen (bosque en 2000 con dosel > 30 % y lo que se perdió de ese bosque por periodo de cinco
+  años, la misma fuente de la tasa BAU). Los píxeles de pérdida (30 m) se engruesan en el mapa para que se
+  vean; las hectáreas salen de los píxeles reales.
 
 ### AEE, coberturas y fauna: cómo funciona
 
@@ -87,7 +88,7 @@ core/
   aee_ui.py                    Sección AEE y fauna (progreso, mapas, tablas, descargas)
   estilo_unergy.py             Aspecto de herramienta de la plataforma Unergy (CSS y encabezado)
   plancha.py                   Planchas con el formato oficial (logo, técnico, localización, escala)
-  aee_cambio.py                Esri 10 m por año, IDEAM natural y Hansen (pérdida de bosque)
+  aee_cambio.py                Esri 10 m 2024, IDEAM natural y Hansen (pérdida de bosque)
   corridas.py                  Insumos guardados para abrir los resultados en otra pestaña
   aee_fauna.py                 Registros GBIF × coberturas y probabilidad de presencia
   aee_salidas.py               KMZ, mapas, Excel, Word y ZIP del AEE y la fauna
