@@ -110,7 +110,11 @@ def calcular(zona, anio=ANIO_ESRI, ancho=1600):
     g = (area.updateMask(bosque).addBands(h.select("lossyear").updateMask(bosque))
          .reduceRegion(ee.Reducer.sum().group(1, "anio"), region, 30, maxPixels=1e11, tileScale=4).getInfo())
     por_anio = {int(x["anio"]): x["sum"] for x in g.get("groups", [])}
-    salida["bosque_2000_ha"] = round(sum(por_anio.values()), 1)
+    # El bosque 2000 se suma aparte: los píxeles sin pérdida no traen año (lossyear enmascarado) y no
+    # aparecen en los grupos.
+    b = area.updateMask(bosque).rename("ha").reduceRegion(ee.Reducer.sum(), region, 30, maxPixels=1e11,
+                                                          tileScale=4).getInfo()
+    salida["bosque_2000_ha"] = round(float(b.get("ha") or 0), 1)
     perd = [{"Año": 2000 + a, "Pérdida de bosque (ha)": round(v, 2)} for a, v in sorted(por_anio.items()) if a > 0]
     salida["tabla_perdida"] = pd.DataFrame(perd, columns=["Año", "Pérdida de bosque (ha)"])
     return salida
