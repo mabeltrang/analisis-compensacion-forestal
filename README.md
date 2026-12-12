@@ -11,14 +11,16 @@ Dos herramientas en la misma app, con el aspecto de las demás de la plataforma 
 el **logo** (opcional; por defecto el de Unergy), el **KMZ del proyecto** (carpetas «Proyecto» y «Coberturas
 vegetales») y el **inventario forestal**, más unas opciones avanzadas plegadas. Al pulsar **Ejecutar** los
 insumos se guardan (`core/corridas.py`) y los resultados se abren en una **pestaña nueva** del navegador
-(`?corrida=<id>`), todo en una sola página con índice:
+(`?corrida=<id>`), con el diseño morado de la app y sus pestañas:
 
-Contexto → FCAFU → ATC por rango → **AEE y fauna** → Adicionalidad → Alertas → Amenaza y vedas →
-Especies para siembra → Descargas (un **ZIP con todo**: Excel del plan, Excel del AEE con hoja de **texto
-sugerido**, Word, KMZ, **planchas en JPG** y CSV; los archivos llevan el nombre del proyecto).
+Contexto → FCAFU → ATC → **AEE y fauna** → Adicionalidad → Alertas → Vedas del inventario →
+Especies por zona de vida → **Exportar** (un **ZIP con todo**: Excel del plan, Excel del AEE con hoja de **texto
+sugerido**, Word, KMZ, **planchas en JPG** y CSV; los archivos llevan el nombre del proyecto). Arriba de las
+pestañas se puede escribir el **factor aprobado en la resolución**, si ya lo hay, y reemplaza al FCAFU calculado.
 
 **Especies en veda.** Se sube un listado de especies (Excel, CSV o TXT; sirve el inventario) o se escriben los
 nombres, y devuelve la categoría de amenaza (MADS, CITES, UICN) y la veda nacional o de las 31 CAR, con Excel.
+La consulta libre y el navegador de vedas por CAR están solo aquí; en Compensación queda el cruce con el inventario.
 
 ### Planchas
 

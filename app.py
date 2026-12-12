@@ -12,7 +12,7 @@ Cambios v7:
 
 import streamlit as st
 import pandas as pd
-import datetime, os, re, tempfile, io
+import datetime, html, os, re, tempfile, io
 from openpyxl.styles import Font, Alignment, PatternFill
 from openpyxl.utils import get_column_letter
 
@@ -55,6 +55,8 @@ _PAGINA = st.navigation([
     st.Page(_herramienta_vedas, title="Especies en veda", icon=":material/rule:", url_path="especies-en-veda"),
 ], position="top")
 _ES_VEDAS = _PAGINA.title == "Especies en veda"
+# Pestaña de resultados (se abre desde el formulario): conserva el diseño morado con pestañas
+_ES_RESULTADOS = not _ES_VEDAS and bool(st.query_params.get("corrida"))
 
 PURPLE      = "#7B4CC9"
 PURPLE_DARK = "#2D1B4E"
@@ -440,9 +442,14 @@ st.markdown(f"""
 </style>
 """, unsafe_allow_html=True)
 
-# ── Aspecto de herramienta de la plataforma Unergy ────────────────────────────
-st.markdown(estilo_unergy.CSS, unsafe_allow_html=True)
-if _ES_VEDAS:
+# ── Aspecto: formulario y vedas como herramienta de la plataforma; resultados con el diseño morado ──
+if _ES_RESULTADOS:
+    st.markdown(estilo_unergy.CSS_RESULTADOS, unsafe_allow_html=True)
+else:
+    st.markdown(estilo_unergy.CSS, unsafe_allow_html=True)
+if _ES_RESULTADOS:
+    pass   # el encabezado lleva el nombre del proyecto: se pinta al leer la corrida
+elif _ES_VEDAS:
     st.markdown(estilo_unergy.encabezado(
         seccion="Forestal", herramienta="Especies en veda", volver="Forestal tools",
         titulo="Especies en veda y amenazadas",
@@ -1146,356 +1153,361 @@ def _nombres_de_archivo(archivo):
     return list(dict.fromkeys(nombres)), str(col)
 
 
-def _render_tab_consulta_vedas(key_suffix="", todas_vedas=None, car_proyecto=""):
+def _render_tab_consulta_vedas(key_suffix="", todas_vedas=None, car_proyecto="",
+                                partes=("consulta", "inventario", "navegador")):
     """Tab único: Consulta de amenaza + cruce de vedas (nacional y las 31 CAR),
     más el cruce con el inventario (si hay uno cargado) y el navegador de
     vedas por CAR. key_suffix evita colisión de keys entre instancias."""
     from config.vedas import VEDAS_NACIONALES, VEDAS_REGIONALES, alcance_entrada
 
-    _section("Consulta de Estado de Amenaza y Vedas por Especie", "🔍")
-    st.markdown(
-        "Ingresa una lista de especies (una por línea) para consultar, en un solo resultado, "
-        "su categoría de amenaza según **MADS** (Res. 0126/2024), **CITES** (Apéndices) e "
-        "**IUCN** (Lista Roja global), y si está **en veda** — nacional o en alguna de las "
-        "**31 CAR de Colombia**. No se requiere inventario cargado."
-    )
-    st.info(
-        "Las vedas **no modifican el FCAFU** ni el área de compensación, pero generan "
-        "**obligaciones procedimentales** adicionales ante la CAR (concepto técnico, rescate, "
-        "reubicación, censo 100%). Verifica siempre la norma vigente al momento de radicación."
-    )
-
-    archivo_lista = st.file_uploader(
-        "Listado de especies (Excel, CSV o TXT)", type=["xlsx", "xls", "csv", "txt"],
-        key=f"lista_especies{key_suffix}",
-        help="Se usa la columna de nombre científico (o la primera con nombres). También sirve el inventario "
-             "forestal.")
-    nombres_archivo = []
-    if archivo_lista is not None:
-        try:
-            nombres_archivo, _col_lista = _nombres_de_archivo(archivo_lista)
-            st.caption(f"{len(nombres_archivo)} especies leídas de la columna «{_col_lista}».")
-        except Exception as e:
-            st.error(f"No pude leer el listado: {e}")
-
-    col_input, col_opts = st.columns([3, 1])
-    with col_input:
-        lista_raw = st.text_area(
-            "O escribe los nombres científicos (uno por línea)",
-            placeholder="Cedrela odorata\nSwietenia macrophylla\nCattleya trianae\nQuercus humboldtii",
-            height=180,
-            key=f"consulta_especies_input{key_suffix}",
+    if "consulta" in partes:
+        _section("Consulta de Estado de Amenaza y Vedas por Especie", "🔍")
+        st.markdown(
+            "Ingresa una lista de especies (una por línea) para consultar, en un solo resultado, "
+            "su categoría de amenaza según **MADS** (Res. 0126/2024), **CITES** (Apéndices) e "
+            "**IUCN** (Lista Roja global), y si está **en veda** — nacional o en alguna de las "
+            "**31 CAR de Colombia**. No se requiere inventario cargado."
         )
-        car_default_idx = 0
-        _car_opciones = [""] + sorted(VEDAS_REGIONALES.keys())
-        if car_proyecto and car_proyecto in _car_opciones:
-            car_default_idx = _car_opciones.index(car_proyecto)
-        car_filtro_sel = st.selectbox(
-            "Filtrar por CAR (opcional)",
-            options=_car_opciones,
-            index=car_default_idx,
-            key=f"car_filtro_consulta{key_suffix}",
-            help="Si eliges una CAR, la veda regional se evalúa solo contra esa CAR. "
-                 "Si la dejas vacía, se consulta contra la veda nacional y las 31 CAR "
-                 "de Colombia (comportamiento por defecto).",
-        )
-    with col_opts:
-        st.markdown("#### Fuentes")
-        mostrar_mads  = st.checkbox("MADS (Col)", value=True, key=f"ch_mads{key_suffix}")
-        mostrar_cites = st.checkbox("CITES",      value=True, key=f"ch_cites{key_suffix}")
-        mostrar_iucn  = st.checkbox("IUCN",       value=True, key=f"ch_iucn{key_suffix}")
-        mostrar_veda  = st.checkbox("Vedas (nacional + CAR)", value=True, key=f"ch_veda{key_suffix}")
-        solo_amenazadas = st.checkbox(
-            "Solo amenazadas o en veda", value=False, key=f"ch_solo_am{key_suffix}",
-            help="Oculta especies sin categoría en ninguna fuente y sin veda"
+        st.info(
+            "Las vedas **no modifican el FCAFU** ni el área de compensación, pero generan "
+            "**obligaciones procedimentales** adicionales ante la CAR (concepto técnico, rescate, "
+            "reubicación, censo 100%). Verifica siempre la norma vigente al momento de radicación."
         )
 
-    if st.button("🔍 Consultar", key=f"btn_consulta_sp{key_suffix}", type="primary"):
-        nombres = list(dict.fromkeys(nombres_archivo + [n.strip() for n in lista_raw.splitlines() if n.strip()]))
-        if not nombres:
-            st.warning("Ingresa al menos un nombre de especie.")
-        else:
-            spinner_txt = (
-                f"Consultando {len(nombres)} especies en fuentes de amenaza y en {car_filtro_sel}..."
-                if car_filtro_sel else
-                f"Consultando {len(nombres)} especies en fuentes de amenaza y en las 31 CAR..."
+        archivo_lista = st.file_uploader(
+            "Listado de especies (Excel, CSV o TXT)", type=["xlsx", "xls", "csv", "txt"],
+            key=f"lista_especies{key_suffix}",
+            help="Se usa la columna de nombre científico (o la primera con nombres). También sirve el inventario "
+                 "forestal.")
+        nombres_archivo = []
+        if archivo_lista is not None:
+            try:
+                nombres_archivo, _col_lista = _nombres_de_archivo(archivo_lista)
+                st.caption(f"{len(nombres_archivo)} especies leídas de la columna «{_col_lista}».")
+            except Exception as e:
+                st.error(f"No pude leer el listado: {e}")
+
+        col_input, col_opts = st.columns([3, 1])
+        with col_input:
+            lista_raw = st.text_area(
+                "O escribe los nombres científicos (uno por línea)",
+                placeholder="Cedrela odorata\nSwietenia macrophylla\nCattleya trianae\nQuercus humboldtii",
+                height=180,
+                key=f"consulta_especies_input{key_suffix}",
             )
-            with st.spinner(spinner_txt):
-                mads_idx, cites_idx, iucn_idx, mads_genero_idx, cites_genero_idx = _cargar_indices_amenaza()
-                resultados = [
-                    _consultar_amenaza_sp(
-                        n, mads_idx, cites_idx, iucn_idx,
-                        car_filtro=car_filtro_sel, mads_genero_idx=mads_genero_idx,
-                        cites_genero_idx=cites_genero_idx,
-                    )
-                    for n in nombres
-                ]
-                resultados.sort(key=lambda r: r["nombre"].lower())
+            car_default_idx = 0
+            _car_opciones = [""] + sorted(VEDAS_REGIONALES.keys())
+            if car_proyecto and car_proyecto in _car_opciones:
+                car_default_idx = _car_opciones.index(car_proyecto)
+            car_filtro_sel = st.selectbox(
+                "Filtrar por CAR (opcional)",
+                options=_car_opciones,
+                index=car_default_idx,
+                key=f"car_filtro_consulta{key_suffix}",
+                help="Si eliges una CAR, la veda regional se evalúa solo contra esa CAR. "
+                     "Si la dejas vacía, se consulta contra la veda nacional y las 31 CAR "
+                     "de Colombia (comportamiento por defecto).",
+            )
+        with col_opts:
+            st.markdown("#### Fuentes")
+            mostrar_mads  = st.checkbox("MADS (Col)", value=True, key=f"ch_mads{key_suffix}")
+            mostrar_cites = st.checkbox("CITES",      value=True, key=f"ch_cites{key_suffix}")
+            mostrar_iucn  = st.checkbox("IUCN",       value=True, key=f"ch_iucn{key_suffix}")
+            mostrar_veda  = st.checkbox("Vedas (nacional + CAR)", value=True, key=f"ch_veda{key_suffix}")
+            solo_amenazadas = st.checkbox(
+                "Solo amenazadas o en veda", value=False, key=f"ch_solo_am{key_suffix}",
+                help="Oculta especies sin categoría en ninguna fuente y sin veda"
+            )
 
-            if solo_amenazadas:
-                resultados = [
-                    r for r in resultados
-                    if r["mads"] in {"CR","EN","VU","NT"}
-                    or "Apéndice" in r["cites"]
-                    or r["iucn"] in {"CR","EN","VU","NT"}
-                    or _veda_hit(r["veda"])
-                ]
-
-            if not resultados:
-                st.info("Ninguna especie figura con categoría de amenaza ni en veda en las fuentes consultadas.")
+        if st.button("🔍 Consultar", key=f"btn_consulta_sp{key_suffix}", type="primary"):
+            nombres = list(dict.fromkeys(nombres_archivo + [n.strip() for n in lista_raw.splitlines() if n.strip()]))
+            if not nombres:
+                st.warning("Ingresa al menos un nombre de especie.")
             else:
-                n_cr   = sum(1 for r in resultados if r["mads"]=="CR"  or r["iucn"]=="CR")
-                n_en   = sum(1 for r in resultados if r["mads"]=="EN"  or r["iucn"]=="EN")
-                n_vu   = sum(1 for r in resultados if r["mads"]=="VU"  or r["iucn"]=="VU")
-                n_cit  = sum(1 for r in resultados if "Apéndice" in r["cites"])
-                n_veda = sum(1 for r in resultados if _veda_hit(r["veda"]))
-
-                mc1, mc2, mc3, mc4, mc5, mc6 = st.columns(6)
-                mc1.metric("Consultadas", len(resultados))
-                mc2.metric("🔴 CR", n_cr)
-                mc3.metric("🟠 EN", n_en)
-                mc4.metric("🟡 VU", n_vu)
-                mc5.metric("🟣 CITES", n_cit)
-                mc6.metric(
-                    "🚫 En veda" + (f" ({car_filtro_sel})" if car_filtro_sel else ""),
-                    n_veda,
+                spinner_txt = (
+                    f"Consultando {len(nombres)} especies en fuentes de amenaza y en {car_filtro_sel}..."
+                    if car_filtro_sel else
+                    f"Consultando {len(nombres)} especies en fuentes de amenaza y en las 31 CAR..."
                 )
+                with st.spinner(spinner_txt):
+                    mads_idx, cites_idx, iucn_idx, mads_genero_idx, cites_genero_idx = _cargar_indices_amenaza()
+                    resultados = [
+                        _consultar_amenaza_sp(
+                            n, mads_idx, cites_idx, iucn_idx,
+                            car_filtro=car_filtro_sel, mads_genero_idx=mads_genero_idx,
+                            cites_genero_idx=cites_genero_idx,
+                        )
+                        for n in nombres
+                    ]
+                    resultados.sort(key=lambda r: r["nombre"].lower())
 
-                st.markdown("---")
+                if solo_amenazadas:
+                    resultados = [
+                        r for r in resultados
+                        if r["mads"] in {"CR","EN","VU","NT"}
+                        or "Apéndice" in r["cites"]
+                        or r["iucn"] in {"CR","EN","VU","NT"}
+                        or _veda_hit(r["veda"])
+                    ]
 
-                tabla_html = _tabla_consulta_html(
-                    resultados,
-                    mostrar_mads=mostrar_mads,
-                    mostrar_cites=mostrar_cites,
-                    mostrar_iucn=mostrar_iucn,
-                    mostrar_veda=mostrar_veda,
-                    car_filtro=car_filtro_sel,
-                )
-                st.markdown(tabla_html, unsafe_allow_html=True)
-                if any(r.get("mads_por_genero") for r in resultados):
-                    st.caption(
-                        "🧬 género: la categoría MADS se infirió a partir de la peor "
-                        "categoría conocida del género (nombre indeterminado, ej. "
-                        "'Quercus sp'), porque ese género está en la lista curada de "
-                        "géneros de alta amenaza generalizada "
-                        "(config/generos_alta_amenaza.py). Para el resto de géneros "
-                        "indeterminados se mantiene 'No aplica (NA)'."
+                if not resultados:
+                    st.info("Ninguna especie figura con categoría de amenaza ni en veda en las fuentes consultadas.")
+                else:
+                    n_cr   = sum(1 for r in resultados if r["mads"]=="CR"  or r["iucn"]=="CR")
+                    n_en   = sum(1 for r in resultados if r["mads"]=="EN"  or r["iucn"]=="EN")
+                    n_vu   = sum(1 for r in resultados if r["mads"]=="VU"  or r["iucn"]=="VU")
+                    n_cit  = sum(1 for r in resultados if "Apéndice" in r["cites"])
+                    n_veda = sum(1 for r in resultados if _veda_hit(r["veda"]))
+
+                    mc1, mc2, mc3, mc4, mc5, mc6 = st.columns(6)
+                    mc1.metric("Consultadas", len(resultados))
+                    mc2.metric("🔴 CR", n_cr)
+                    mc3.metric("🟠 EN", n_en)
+                    mc4.metric("🟡 VU", n_vu)
+                    mc5.metric("🟣 CITES", n_cit)
+                    mc6.metric(
+                        "🚫 En veda" + (f" ({car_filtro_sel})" if car_filtro_sel else ""),
+                        n_veda,
                     )
 
-                st.markdown("---")
-                with st.expander("📋 Ver tabla completa / exportar"):
-                    filas_export = []
-                    for r in resultados:
-                        v = r["veda"]
-                        if v.get("_modo") == "car_unica":
-                            veda_nac_str = "Sí" if v["en_veda_nacional"] else "No"
-                            veda_reg_str = v["_car"] if v["nivel"] in ("regional", "nacional+regional") else "—"
-                            col_car_reg = f"CAR consultada ({v['_car']})"
-                        else:
-                            veda_nac_str = "Sí" if v["en_veda_nacional"] else "No"
-                            veda_reg_str = ", ".join(
-                                [x["car"] for x in v["regionales"] if not x["solo_nacional"]]
-                            ) or "—"
-                            col_car_reg = "CAR con veda regional propia"
-                        filas_export.append({
-                            "Nombre científico": r["nombre"],
-                            "Nombre común":      r["nombre_comun"],
-                            "Familia":           r["familia"],
-                            "MADS (Res. 0126/2024)": _estado_con_abrev_excel(r["mads"]),
-                            "MADS inferido por género": "Sí" if r.get("mads_por_genero") else "No",
-                            "CITES":             _estado_con_abrev_excel(r["cites"]),
-                            "IUCN":              _estado_con_abrev_excel(r["iucn"]),
-                            "Veda nacional":     veda_nac_str,
-                            col_car_reg:         veda_reg_str,
-                        })
-                    df_res = pd.DataFrame(filas_export)
-                    st.dataframe(df_res, use_container_width=True, hide_index=True)
+                    st.markdown("---")
 
-                    # ── Excel: SOLO estas 4 columnas, en este orden ──────────
-                    df_excel = pd.DataFrame([
-                        {
-                            "Especie": r["nombre"],
-                            "CITES":   _estado_con_abrev_excel(r["cites"]),
-                            "IUCN":    _estado_con_abrev_excel(r["iucn"]),
-                            "MADS":    _estado_con_abrev_excel(r["mads"]),
-                        }
-                        for r in resultados
-                    ])
-                    buf = io.BytesIO()
-                    with pd.ExcelWriter(buf, engine="openpyxl") as xw:
-                        df_excel.to_excel(xw, index=False, sheet_name="Consulta amenaza y vedas")
-                        df_res.to_excel(xw, index=False, sheet_name="Detalle con vedas")
-                    st.download_button(
-                        "⬇️ Descargar Excel",
-                        data=buf.getvalue(),
-                        file_name="consulta_amenaza_vedas.xlsx",
-                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                        key=f"dl_consulta_sp{key_suffix}",
+                    tabla_html = _tabla_consulta_html(
+                        resultados,
+                        mostrar_mads=mostrar_mads,
+                        mostrar_cites=mostrar_cites,
+                        mostrar_iucn=mostrar_iucn,
+                        mostrar_veda=mostrar_veda,
+                        car_filtro=car_filtro_sel,
                     )
+                    st.markdown(tabla_html, unsafe_allow_html=True)
+                    if any(r.get("mads_por_genero") for r in resultados):
+                        st.caption(
+                            "🧬 género: la categoría MADS se infirió a partir de la peor "
+                            "categoría conocida del género (nombre indeterminado, ej. "
+                            "'Quercus sp'), porque ese género está en la lista curada de "
+                            "géneros de alta amenaza generalizada "
+                            "(config/generos_alta_amenaza.py). Para el resto de géneros "
+                            "indeterminados se mantiene 'No aplica (NA)'."
+                        )
 
-    # ── Cruce con inventario cargado (si aplica) ──────────────────────────────
-    st.markdown("---")
-    _section("Especies en Veda Detectadas en el Inventario Cargado", "📋")
-    if todas_vedas is not None:
-        if todas_vedas:
-            n_nac = sum(v['n_individuos'] for v in todas_vedas if 'nacional' in v.get('nivel', ''))
-            n_reg = sum(v['n_individuos'] for v in todas_vedas if v.get('nivel') == 'regional')
-            n_spp = len({v['nombre_cientifico'] for v in todas_vedas})
-            col_a, col_b, col_c = st.columns(3)
-            col_a.metric("Especies en veda", n_spp)
-            col_b.metric("Ind. veda nacional", n_nac)
-            col_c.metric("Ind. veda regional", n_reg)
+                    st.markdown("---")
+                    with st.expander("📋 Ver tabla completa / exportar"):
+                        filas_export = []
+                        for r in resultados:
+                            v = r["veda"]
+                            if v.get("_modo") == "car_unica":
+                                veda_nac_str = "Sí" if v["en_veda_nacional"] else "No"
+                                veda_reg_str = v["_car"] if v["nivel"] in ("regional", "nacional+regional") else "—"
+                                col_car_reg = f"CAR consultada ({v['_car']})"
+                            else:
+                                veda_nac_str = "Sí" if v["en_veda_nacional"] else "No"
+                                veda_reg_str = ", ".join(
+                                    [x["car"] for x in v["regionales"] if not x["solo_nacional"]]
+                                ) or "—"
+                                col_car_reg = "CAR con veda regional propia"
+                            filas_export.append({
+                                "Nombre científico": r["nombre"],
+                                "Nombre común":      r["nombre_comun"],
+                                "Familia":           r["familia"],
+                                "MADS (Res. 0126/2024)": _estado_con_abrev_excel(r["mads"]),
+                                "MADS inferido por género": "Sí" if r.get("mads_por_genero") else "No",
+                                "CITES":             _estado_con_abrev_excel(r["cites"]),
+                                "IUCN":              _estado_con_abrev_excel(r["iucn"]),
+                                "Veda nacional":     veda_nac_str,
+                                col_car_reg:         veda_reg_str,
+                            })
+                        df_res = pd.DataFrame(filas_export)
+                        st.dataframe(df_res, use_container_width=True, hide_index=True)
+
+                        # ── Excel: SOLO estas 4 columnas, en este orden ──────────
+                        df_excel = pd.DataFrame([
+                            {
+                                "Especie": r["nombre"],
+                                "CITES":   _estado_con_abrev_excel(r["cites"]),
+                                "IUCN":    _estado_con_abrev_excel(r["iucn"]),
+                                "MADS":    _estado_con_abrev_excel(r["mads"]),
+                            }
+                            for r in resultados
+                        ])
+                        buf = io.BytesIO()
+                        with pd.ExcelWriter(buf, engine="openpyxl") as xw:
+                            df_excel.to_excel(xw, index=False, sheet_name="Consulta amenaza y vedas")
+                            df_res.to_excel(xw, index=False, sheet_name="Detalle con vedas")
+                        st.download_button(
+                            "⬇️ Descargar Excel",
+                            data=buf.getvalue(),
+                            file_name="consulta_amenaza_vedas.xlsx",
+                            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                            key=f"dl_consulta_sp{key_suffix}",
+                        )
+
+    if "inventario" in partes:
+        # ── Cruce con inventario cargado (si aplica) ──────────────────────────────
+        if "consulta" in partes:
             st.markdown("---")
-            df_v = pd.DataFrame(todas_vedas)[
-                ['cobertura', 'nombre_cientifico', 'n_individuos', 'nivel', 'norma', 'alerta']
-            ]
-            df_v.columns = ['Cobertura', 'Nombre científico', 'N ind.', 'Nivel', 'Norma', 'Alerta']
-            _am = df_v['Nombre científico'].apply(_amenaza_de_nombre).apply(pd.Series)
-            _am.columns = [f"Amenaza {c}" for c in _am.columns]
-            df_v = pd.concat([df_v, _am], axis=1)
-            _nivel_txt = {"nacional": "Nacional", "regional": "Regional",
-                          "nacional+regional": "Nacional + regional"}
-            filas_inv = [
-                {**r, "Nivel": _nivel_txt.get(r["Nivel"], r["Nivel"])}
-                for r in df_v.to_dict("records")
-            ]
-            st.markdown(_tabla_vedas_html(filas_inv, [
-                ("Cobertura", "Cobertura", "texto"),
-                ("Nombre científico", "Nombre científico", "sci"),
-                ("N ind.", "N ind.", "texto"),
-                ("Nivel de veda", "Nivel", "texto"),
-                ("MADS", "Amenaza MADS", "badge"), ("UICN", "Amenaza UICN", "badge"),
-                ("CITES", "Amenaza CITES", "badge"),
-                ("Norma", "Norma", "texto"),
-                ("Alerta", "Alerta", "largo"),
-            ]), unsafe_allow_html=True)
-            if any('nacional' in v.get('nivel', '') for v in todas_vedas):
-                st.error(
-                    "**Obligaciones — veda nacional (Circular MADS 8201-2-808/2019):**\n"
-                    "1. Censo al 100% de individuos fustales de la especie vedada.\n"
-                    "2. Medidas in situ: rescate y reubicación de individuos.\n"
-                    "3. Medidas ex situ: propagación en vivero y siembra en área de compensación.\n"
-                    "4. Shapefile georreferenciado con localización de cada individuo vedado."
-                )
-            if any(v.get('nivel') == 'regional' for v in todas_vedas):
-                car_txt = car_proyecto or "la CAR competente"
-                st.warning(
-                    f"**Obligaciones — veda regional ({car_txt}):**\n"
-                    "1. Solicitud formal ante GIT Forestal de la CAR.\n"
-                    "2. Concepto técnico favorable previo a cualquier intervención.\n"
-                    "3. Justificación de interés público o condición de riesgo.\n"
-                    "4. Medidas de compensación o reposición que determine la CAR."
-                )
-        else:
-            st.success(
-                "✅ Ninguna especie del inventario figura en la base de datos de vedas "
-                f"(nacional ni {car_proyecto or 'regional'}). "
-                "Verifica igualmente con la CAR competente antes de la radicación."
-            )
-    else:
-        st.caption(
-            "💡 Carga el KMZ y el inventario forestal para ver el cruce automático "
-            "con las especies inventariadas."
-        )
-
-    # ── Navegador de vedas por CAR (las 31 CAR de Colombia) ──────────────────
-    st.markdown("---")
-    _section("Vedas Nacionales y por CAR — Mapa Completo (31 CAR)", "🏛️")
-    # La veda NACIONAL se muestra siempre, sin importar la CAR elegida.
-    st.markdown("### 🇨🇴 NACIONAL — 🔴 Veda indefinida (todo el territorio)")
-    st.caption(
-        "Aplica siempre, en cualquier jurisdicción, además de la veda regional de la CAR. "
-        "Fuentes: Res. 0316/1974, 0213/1977 y 0801/1977 INDERENA · "
-        "Ley 61/1985 · Res. 1602/1995 + Res. 020/1996 MADS"
-    )
-    rows_nac = [
-        {
-            "Nombre común": sp["nombre_comun"],
-            "sci": sp["sci_fragmentos"],
-            "Alcance": alcance_entrada(sp["sci_fragmentos"]),
-            **{f"Amenaza {k}": v for k, v in
-               _amenaza_de_fragmentos(tuple(sp["sci_fragmentos"])).items()},
-            "Norma": sp["norma"],
-            "Nota": sp["nota"],
-        }
-        for sp in VEDAS_NACIONALES
-    ]
-    st.markdown(_tabla_vedas_html(rows_nac, [
-        ("Nombre común", "Nombre común", "texto"),
-        ("Nombre científico", "sci", "sci"),
-        ("Alcance", "Alcance", "largo"),
-        ("MADS", "Amenaza MADS", "badge"), ("UICN", "Amenaza UICN", "badge"),
-        ("CITES", "Amenaza CITES", "badge"),
-        ("Norma", "Norma", "texto"),
-        ("Nota", "Nota", "largo"),
-    ]), unsafe_allow_html=True)
-    st.markdown("---")
-
-    cars_disponibles = sorted(VEDAS_REGIONALES.keys())
-    default_cars = [car_proyecto] if car_proyecto and car_proyecto in VEDAS_REGIONALES else []
-    cars_sel = st.multiselect(
-        "Selecciona una o varias CAR para ver su veda regional (la nacional ya se muestra arriba)",
-        options=cars_disponibles,
-        default=default_cars,
-        help="Si seleccionaste una CAR en el sidebar, aparece preseleccionada.",
-        key=f"vedas_cars_sel{key_suffix}"
-    )
-    if not cars_sel:
-        st.caption("Selecciona una CAR para ver su veda regional.")
-    else:
-        _c1, _c2 = st.columns([1, 2])
-        _incl_nac = _c1.checkbox(
-            "Incluir veda nacional en el Excel", value=True,
-            key=f"vedas_excel_nac{key_suffix}",
-        )
-        _c2.download_button(
-            f"⬇️ Descargar Excel de vedas ({len(cars_sel)} CAR)",
-            data=_excel_vedas_por_cars(tuple(cars_sel), incluir_nacional=_incl_nac),
-            file_name="vedas_" + "_".join(cars_sel[:4]).replace(" ", "")
-                      + ("_y_otras" if len(cars_sel) > 4 else "") + ".xlsx",
-            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            key=f"dl_vedas_cars{key_suffix}",
-        )
-        st.caption(
-            "ℹ️ Columna **Alcance**: si dice «Todo el género», la veda cubre todas las "
-            "especies de ese género (por eso en la tabla solo aparece el nombre del género)."
-        )
-        for car_key in cars_sel:
-            datos = VEDAS_REGIONALES[car_key]
-            tipo_badge = (
-                "🔴 Veda indefinida" if datos.get("tipo") == "indefinida"
-                else "🟡 Veda temporal" if datos.get("tipo") == "temporal"
-                else "⚪ Sin veda regional propia"
-            )
-            st.markdown(f"### {car_key} — {tipo_badge}")
-            st.markdown(
-                f"📋 **Norma:** {datos['norma']}  \n"
-                f"ℹ️ {datos['nota']}"
-            )
-            rows = [
-                {
-                    "Nombre común": sp["nombre_comun"],
-                    "sci": sp["sci_fragmentos"],
-                    "Alcance": alcance_entrada(sp["sci_fragmentos"]),
-                    "Norma": sp.get("norma", datos["norma"]),
-                    **{f"Amenaza {k}": v for k, v in
-                       _amenaza_de_fragmentos(tuple(sp["sci_fragmentos"])).items()},
-                }
-                for sp in datos.get("spp", [])
-            ]
-            if rows:
-                st.markdown(_tabla_vedas_html(rows, [
-                    ("Nombre común", "Nombre común", "texto"),
-                    ("Nombre científico", "sci", "sci"),
-                    ("Alcance", "Alcance", "largo"),
+        _section("Especies en Veda Detectadas en el Inventario Cargado", "📋")
+        if todas_vedas is not None:
+            if todas_vedas:
+                n_nac = sum(v['n_individuos'] for v in todas_vedas if 'nacional' in v.get('nivel', ''))
+                n_reg = sum(v['n_individuos'] for v in todas_vedas if v.get('nivel') == 'regional')
+                n_spp = len({v['nombre_cientifico'] for v in todas_vedas})
+                col_a, col_b, col_c = st.columns(3)
+                col_a.metric("Especies en veda", n_spp)
+                col_b.metric("Ind. veda nacional", n_nac)
+                col_c.metric("Ind. veda regional", n_reg)
+                st.markdown("---")
+                df_v = pd.DataFrame(todas_vedas)[
+                    ['cobertura', 'nombre_cientifico', 'n_individuos', 'nivel', 'norma', 'alerta']
+                ]
+                df_v.columns = ['Cobertura', 'Nombre científico', 'N ind.', 'Nivel', 'Norma', 'Alerta']
+                _am = df_v['Nombre científico'].apply(_amenaza_de_nombre).apply(pd.Series)
+                _am.columns = [f"Amenaza {c}" for c in _am.columns]
+                df_v = pd.concat([df_v, _am], axis=1)
+                _nivel_txt = {"nacional": "Nacional", "regional": "Regional",
+                              "nacional+regional": "Nacional + regional"}
+                filas_inv = [
+                    {**r, "Nivel": _nivel_txt.get(r["Nivel"], r["Nivel"])}
+                    for r in df_v.to_dict("records")
+                ]
+                st.markdown(_tabla_vedas_html(filas_inv, [
+                    ("Cobertura", "Cobertura", "texto"),
+                    ("Nombre científico", "Nombre científico", "sci"),
+                    ("N ind.", "N ind.", "texto"),
+                    ("Nivel de veda", "Nivel", "texto"),
                     ("MADS", "Amenaza MADS", "badge"), ("UICN", "Amenaza UICN", "badge"),
                     ("CITES", "Amenaza CITES", "badge"),
-                ] + ([("Norma", "Norma", "texto")]
-                     if any("norma" in sp for sp in datos.get("spp", [])) else [])),
-                    unsafe_allow_html=True)
-            elif datos.get("solo_nacional"):
-                st.caption("👉 Sin especies propias — aplica la veda NACIONAL de arriba.")
-            st.markdown("---")
+                    ("Norma", "Norma", "texto"),
+                    ("Alerta", "Alerta", "largo"),
+                ]), unsafe_allow_html=True)
+                if any('nacional' in v.get('nivel', '') for v in todas_vedas):
+                    st.error(
+                        "**Obligaciones — veda nacional (Circular MADS 8201-2-808/2019):**\n"
+                        "1. Censo al 100% de individuos fustales de la especie vedada.\n"
+                        "2. Medidas in situ: rescate y reubicación de individuos.\n"
+                        "3. Medidas ex situ: propagación en vivero y siembra en área de compensación.\n"
+                        "4. Shapefile georreferenciado con localización de cada individuo vedado."
+                    )
+                if any(v.get('nivel') == 'regional' for v in todas_vedas):
+                    car_txt = car_proyecto or "la CAR competente"
+                    st.warning(
+                        f"**Obligaciones — veda regional ({car_txt}):**\n"
+                        "1. Solicitud formal ante GIT Forestal de la CAR.\n"
+                        "2. Concepto técnico favorable previo a cualquier intervención.\n"
+                        "3. Justificación de interés público o condición de riesgo.\n"
+                        "4. Medidas de compensación o reposición que determine la CAR."
+                    )
+            else:
+                st.success(
+                    "✅ Ninguna especie del inventario figura en la base de datos de vedas "
+                    f"(nacional ni {car_proyecto or 'regional'}). "
+                    "Verifica igualmente con la CAR competente antes de la radicación."
+                )
+        else:
+            st.caption(
+                "💡 Carga el KMZ y el inventario forestal para ver el cruce automático "
+                "con las especies inventariadas."
+            )
+
+    if "navegador" in partes:
+        # ── Navegador de vedas por CAR (las 31 CAR de Colombia) ──────────────────
+        st.markdown("---")
+        _section("Vedas Nacionales y por CAR — Mapa Completo (31 CAR)", "🏛️")
+        # La veda NACIONAL se muestra siempre, sin importar la CAR elegida.
+        st.markdown("### 🇨🇴 NACIONAL — 🔴 Veda indefinida (todo el territorio)")
+        st.caption(
+            "Aplica siempre, en cualquier jurisdicción, además de la veda regional de la CAR. "
+            "Fuentes: Res. 0316/1974, 0213/1977 y 0801/1977 INDERENA · "
+            "Ley 61/1985 · Res. 1602/1995 + Res. 020/1996 MADS"
+        )
+        rows_nac = [
+            {
+                "Nombre común": sp["nombre_comun"],
+                "sci": sp["sci_fragmentos"],
+                "Alcance": alcance_entrada(sp["sci_fragmentos"]),
+                **{f"Amenaza {k}": v for k, v in
+                   _amenaza_de_fragmentos(tuple(sp["sci_fragmentos"])).items()},
+                "Norma": sp["norma"],
+                "Nota": sp["nota"],
+            }
+            for sp in VEDAS_NACIONALES
+        ]
+        st.markdown(_tabla_vedas_html(rows_nac, [
+            ("Nombre común", "Nombre común", "texto"),
+            ("Nombre científico", "sci", "sci"),
+            ("Alcance", "Alcance", "largo"),
+            ("MADS", "Amenaza MADS", "badge"), ("UICN", "Amenaza UICN", "badge"),
+            ("CITES", "Amenaza CITES", "badge"),
+            ("Norma", "Norma", "texto"),
+            ("Nota", "Nota", "largo"),
+        ]), unsafe_allow_html=True)
+        st.markdown("---")
+
+        cars_disponibles = sorted(VEDAS_REGIONALES.keys())
+        default_cars = [car_proyecto] if car_proyecto and car_proyecto in VEDAS_REGIONALES else []
+        cars_sel = st.multiselect(
+            "Selecciona una o varias CAR para ver su veda regional (la nacional ya se muestra arriba)",
+            options=cars_disponibles,
+            default=default_cars,
+            help="Si seleccionaste una CAR en el sidebar, aparece preseleccionada.",
+            key=f"vedas_cars_sel{key_suffix}"
+        )
+        if not cars_sel:
+            st.caption("Selecciona una CAR para ver su veda regional.")
+        else:
+            _c1, _c2 = st.columns([1, 2])
+            _incl_nac = _c1.checkbox(
+                "Incluir veda nacional en el Excel", value=True,
+                key=f"vedas_excel_nac{key_suffix}",
+            )
+            _c2.download_button(
+                f"⬇️ Descargar Excel de vedas ({len(cars_sel)} CAR)",
+                data=_excel_vedas_por_cars(tuple(cars_sel), incluir_nacional=_incl_nac),
+                file_name="vedas_" + "_".join(cars_sel[:4]).replace(" ", "")
+                          + ("_y_otras" if len(cars_sel) > 4 else "") + ".xlsx",
+                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                key=f"dl_vedas_cars{key_suffix}",
+            )
+            st.caption(
+                "ℹ️ Columna **Alcance**: si dice «Todo el género», la veda cubre todas las "
+                "especies de ese género (por eso en la tabla solo aparece el nombre del género)."
+            )
+            for car_key in cars_sel:
+                datos = VEDAS_REGIONALES[car_key]
+                tipo_badge = (
+                    "🔴 Veda indefinida" if datos.get("tipo") == "indefinida"
+                    else "🟡 Veda temporal" if datos.get("tipo") == "temporal"
+                    else "⚪ Sin veda regional propia"
+                )
+                st.markdown(f"### {car_key} — {tipo_badge}")
+                st.markdown(
+                    f"📋 **Norma:** {datos['norma']}  \n"
+                    f"ℹ️ {datos['nota']}"
+                )
+                rows = [
+                    {
+                        "Nombre común": sp["nombre_comun"],
+                        "sci": sp["sci_fragmentos"],
+                        "Alcance": alcance_entrada(sp["sci_fragmentos"]),
+                        "Norma": sp.get("norma", datos["norma"]),
+                        **{f"Amenaza {k}": v for k, v in
+                           _amenaza_de_fragmentos(tuple(sp["sci_fragmentos"])).items()},
+                    }
+                    for sp in datos.get("spp", [])
+                ]
+                if rows:
+                    st.markdown(_tabla_vedas_html(rows, [
+                        ("Nombre común", "Nombre común", "texto"),
+                        ("Nombre científico", "sci", "sci"),
+                        ("Alcance", "Alcance", "largo"),
+                        ("MADS", "Amenaza MADS", "badge"), ("UICN", "Amenaza UICN", "badge"),
+                        ("CITES", "Amenaza CITES", "badge"),
+                    ] + ([("Norma", "Norma", "texto")]
+                         if any("norma" in sp for sp in datos.get("spp", [])) else [])),
+                        unsafe_allow_html=True)
+                elif datos.get("solo_nacional"):
+                    st.caption("👉 Sin especies propias — aplica la veda NACIONAL de arriba.")
+                st.markdown("---")
 
 
 def _build_excel_especies_zv(df):
@@ -1649,7 +1661,8 @@ def _render_tab_especies_zv(key_suffix="", zv_auto=None, zv_motivo="", inventari
 # HERRAMIENTA 2: ESPECIES EN VEDA
 # ══════════════════════════════════════════════════════════════════════════════
 if _ES_VEDAS:
-    _render_tab_consulta_vedas(key_suffix="_herr", todas_vedas=None, car_proyecto="")
+    _render_tab_consulta_vedas(key_suffix="_herr", todas_vedas=None, car_proyecto="",
+                               partes=("consulta", "navegador"))
     st.stop()
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -1723,6 +1736,15 @@ for _k in ("aee_rangos", "aee_grupos", "aee_anio"):
 st.session_state["plancha_info"] = {k: _datos_corrida.get(k) for k in ("proyecto", "tecnico", "tarjeta", "logo",
                                                                        "fecha")}
 _slug_proyecto = re.sub(r"[^\w-]+", "_", nombre_proyecto.strip()).strip("_")
+st.markdown(f"""
+<div class="unergy-header">
+  <div class="unergy-logo">🌿</div>
+  <div>
+    <h1>{html.escape(nombre_proyecto)}</h1>
+    <p>Plan de Compensación Biótica &nbsp;·&nbsp; Unergy &nbsp;·&nbsp; Manual 2026 (Res. 0305/2026 MADS)</p>
+  </div>
+</div>
+""", unsafe_allow_html=True)
 
 # ══════════════════════════════════════════════════════════════════════════════
 # PROCESAMIENTO
@@ -1839,7 +1861,7 @@ with st.spinner("Procesando inventario forestal (criterios A, B, C)..."):
         st.error(f"❌ Error procesando inventario: {e}"); st.stop()
 
 # ── Factor aprobado por la autoridad (reemplaza el FCAFU calculado) ──────
-with st.expander("📌 ¿Ya tienes resolución? Escribe aquí el factor aprobado (opcional)"):
+with st.expander("📌 ¿Ya tienes el factor aprobado en la resolución? Escríbelo aquí (opcional)"):
     st.caption("Deja vacío para usar el calculado. El factor que escribas reemplaza al FCAFU "
                "de esa cobertura en el área a compensar, la adicionalidad y el Excel.")
     for _cob, _d in fcafu_por_cobertura.items():
@@ -1896,15 +1918,17 @@ from config.ecosistemas_k import detectar_ecosistema_por_bioma
 # ══════════════════════════════════════════════════════════════════════════════
 # Cada sección es un contenedor creado aquí en orden visual; el código de cada
 # una se escribe más abajo (en otro orden) y aparece en su lugar.
-_SECCIONES = [
-    ("contexto", "Contexto"), ("fcafu", "FCAFU"), ("atc", "ATC"), ("aee", "AEE y fauna"),
-    ("adicionalidad", "Adicionalidad"), ("alertas", "Alertas"), ("vedas", "Amenaza y vedas"),
-    ("especies", "Especies para siembra"), ("descargas", "Descargas"),
-]
-st.markdown(estilo_unergy.indice(nombre_proyecto, _SECCIONES), unsafe_allow_html=True)
-tab1, tab2, tab3, tab9, tab4, tab8, tab6, tab7, tab5 = [st.container() for _ in _SECCIONES]
-for (_id, _), _cont in zip(_SECCIONES, (tab1, tab2, tab3, tab9, tab4, tab8, tab6, tab7, tab5)):
-    _cont.markdown(f'<div id="{_id}" class="ancla"></div>', unsafe_allow_html=True)
+tab1, tab2, tab3, tab9, tab4, tab8, tab6, tab7, tab5 = st.tabs([
+    "📍 Contexto",
+    "🌳 FCAFU",
+    "📐 ATC",
+    "🦜 AEE y fauna",
+    "🌱 Adicionalidad",
+    "🛰️ Alertas recientes",
+    "🔍 Vedas del inventario",
+    "🌿 Especies por zona de vida",
+    "📥 Exportar",
+])
 with tab4:
     _section("Adicionalidad", "🌱")
 
@@ -2690,7 +2714,8 @@ with tab5:
 # TAB 6 — CONSULTA DE ESTADO DE AMENAZA Y VEDAS (nacional + 31 CAR)
 # ════════════════════════════════════════════════════════════════════════
 with tab6:
-    _render_tab_consulta_vedas(key_suffix="_tab6", todas_vedas=todas_vedas, car_proyecto=car_proyecto)
+    _render_tab_consulta_vedas(key_suffix="_tab6", todas_vedas=todas_vedas, car_proyecto=car_proyecto,
+                               partes=("inventario",))
 
 
 # ════════════════════════════════════════════════════════════════════════

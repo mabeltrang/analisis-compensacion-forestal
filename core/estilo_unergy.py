@@ -138,6 +138,16 @@ CSS = f"""
 """
 
 
+# Pestaña de resultados: conserva el diseño morado de la app (CSS en app.py); solo se ocultan la barra
+# lateral y el botón de despliegue.
+CSS_RESULTADOS = """
+<style>
+  [data-testid="stSidebar"], [data-testid="stSidebarCollapsedControl"],
+  [data-testid="stSidebarNav"], [data-testid="stAppDeployButton"] { display: none !important; }
+</style>
+"""
+
+
 def encabezado(seccion, herramienta, volver, titulo, descripcion, nota=""):
     e = html.escape
     return (
