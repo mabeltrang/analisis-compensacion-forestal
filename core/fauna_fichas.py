@@ -73,8 +73,11 @@ def leer_zips(archivos, nombres_buscados):
     return datos
 
 
-def leer_drive(carpeta_id, credenciales):
-    """Descarga los ZIP de una carpeta de Drive compartida con la cuenta de servicio."""
+def leer_drive(carpeta_id, credenciales, excluir=None, con_nombres=False):
+    """
+    Descarga los ZIP de una carpeta de Drive compartida con la cuenta de servicio.
+    `excluir`: regex de nombres a omitir. Con `con_nombres` devuelve [(nombre, bytes)].
+    """
     from google.oauth2 import service_account
     from googleapiclient.discovery import build
     from googleapiclient.http import MediaIoBaseDownload
@@ -88,12 +91,14 @@ def leer_drive(carpeta_id, credenciales):
     for f in lista:
         if not f["name"].lower().endswith(".zip"):
             continue
+        if excluir and re.search(excluir, f["name"], re.I):
+            continue
         buf = io.BytesIO()
         bajada = MediaIoBaseDownload(buf, api.files().get_media(fileId=f["id"], supportsAllDrives=True))
         listo = False
         while not listo:
             _, listo = bajada.next_chunk()
-        salida.append(buf.getvalue())
+        salida.append((f["name"], buf.getvalue()) if con_nombres else buf.getvalue())
     if not salida:
         raise ValueError("No hay ZIP en la carpeta de Drive (¿la compartiste con la cuenta de servicio?).")
     return salida

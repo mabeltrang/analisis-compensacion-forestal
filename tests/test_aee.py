@@ -214,3 +214,44 @@ def test_uicn_lee_y_ajusta_probabilidad():
     j = p.set_index("Especie")
     assert "UICN" in j.loc["Ardea alba", "Justificación"]
     assert j.loc["Ardea alba", "Fuente del hábitat"].endswith("UICN")
+
+
+def test_uicn_desde_drive_en_segundo_plano(monkeypatch):
+    import time
+    from core import uicn, fauna_fichas
+    pedidos = {}
+
+    def falso(carpeta, cred, excluir=None, con_nombres=False):
+        pedidos["excluir"] = excluir
+        return [("aves.zip", _zip_uicn())]
+    monkeypatch.setattr(fauna_fichas, "leer_drive", falso)
+    uicn._DRIVE.update(estado=None, inicio=0.0)
+    uicn.drive_iniciar("carpeta", {"client_email": "x"})
+    for _ in range(50):
+        if uicn.drive_estado()["estado"] != "cargando":
+            break
+        time.sleep(0.05)
+    d = uicn.drive_estado()
+    assert d["estado"] == "listo" and len(d["tabla"]) == 3 and d["id"].startswith("drive:")
+    assert "plant" in pedidos["excluir"]
+    uicn._DRIVE.update(estado=None, tabla=None, id="")
+
+
+def test_origen_nativa_trasplantada_y_exotica():
+    from core import fauna_secundaria as fs
+    co = lambda **k: {"country": "CO", **k}
+    # nativa del continente que la lista tipo GRIIS marca como exótica (introducida en San Andrés)
+    nativa = [co(establishmentMeans="NATIVE"), {"locationId": "CO:88", "establishmentMeans": "INTRODUCED"}]
+    o = fs.origen_colombia(nativa)
+    assert fs.etiqueta_exotica("Exótica", o) == "Nativa; trasplantada en San Andrés"
+    assert not fs.es_exotica("Nativa; trasplantada en San Andrés")
+    # muchas listas silvestres y ninguna como introducida → nativa
+    silvestre = [co(source=f"Aves de la reserva {i}") for i in range(12)]
+    assert not fs.es_exotica(fs.etiqueta_exotica("Exótica", fs.origen_colombia(silvestre)))
+    # introducida en el país y pocas listas → exótica; códigos de otros países no cuentan
+    exotica = [co(establishmentMeans="INTRODUCED"), {"locationId": "ISO3166-2:US-CO", "establishmentMeans": "INTRODUCED"}]
+    assert fs.es_exotica(fs.etiqueta_exotica("", fs.origen_colombia(exotica)))
+    assert fs.origen_colombia([{"locationId": "US-CO", "establishmentMeans": "INTRODUCED"}])["introducida"] == 0
+    # trasplantada en el departamento del proyecto → cuenta como exótica allí
+    e = pd.DataFrame({"Exótica o invasora": ["Nativa; trasplantada en Córdoba, Meta"]})
+    assert fs.es_exotica(fs.ajustar_a_departamento(e, "CÓRDOBA")["Exótica o invasora"].iloc[0])

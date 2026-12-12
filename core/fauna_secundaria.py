@@ -235,6 +235,114 @@ def referencia():
     return {r["especie"]: r for r in df.to_dict("records")}
 
 
+# Códigos DANE de departamento (los usan las listas colombianas de GBIF: «CO:88» = San Andrés)
+DEPTOS_DANE = {
+    "05": "Antioquia", "08": "Atlántico", "11": "Bogotá", "13": "Bolívar", "15": "Boyacá", "17": "Caldas",
+    "18": "Caquetá", "19": "Cauca", "20": "Cesar", "23": "Córdoba", "25": "Cundinamarca", "27": "Chocó",
+    "41": "Huila", "44": "La Guajira", "47": "Magdalena", "50": "Meta", "52": "Nariño", "54": "Norte de Santander",
+    "63": "Quindío", "66": "Risaralda", "68": "Santander", "70": "Sucre", "73": "Tolima", "76": "Valle del Cauca",
+    "81": "Arauca", "85": "Casanare", "86": "Putumayo", "88": "San Andrés", "91": "Amazonas", "94": "Guainía",
+    "95": "Guaviare", "97": "Vaupés", "99": "Vichada",
+}
+_INTRODUCIDA = {"INTRODUCED", "INVASIVE", "NATURALISED", "MANAGED"}
+
+
+def codigo_depto(nombre):
+    """Código DANE de un departamento por su nombre (sin tildes ni mayúsculas)."""
+    import unicodedata
+    def n(t):
+        return unicodedata.normalize("NFKD", str(t)).encode("ascii", "ignore").decode().lower().strip()
+    return next((c for c, d in DEPTOS_DANE.items() if n(d) in n(nombre) or n(nombre) in n(d)), None)
+
+
+_FUENTE_INTRODUCIDAS = re.compile(r"introduc|ex[oó]tic|invas|GRIIS|alien|trasplant", re.I)
+
+
+def origen_colombia(distribuciones):
+    """
+    Resume el origen en Colombia según las listas de distribución de GBIF:
+      nativa       alguna lista colombiana la da como nativa (NATIVE)
+      silvestres   listas colombianas de fauna silvestre que la incluyen sin
+                   marcarla como introducida (inventarios regionales, áreas protegidas...)
+      introducida  listas que la dan como introducida o que son listas de exóticas
+      nacional     introducida en Colombia sin departamento
+      deptos       departamentos (código DANE) donde está como introducida o trasplantada
+    """
+    o = {"nativa": False, "silvestres": 0, "introducida": 0, "nacional": False, "deptos": set(),
+         "endemica": False}
+    for d in distribuciones:
+        pais = str(d.get("country") or "").upper()
+        loc = str(d.get("locationId") or "").upper()
+        lugar = str(d.get("locality") or "").upper()
+        if not (pais == "CO" or re.match(r"\s*(?:ISO[_ ]?3166(?:-2)?:)?CO\b(?!-)", loc) or "COLOMBIA" in lugar):
+            continue
+        if str(d.get("endemic", "")).lower() == "true":
+            o["endemica"] = True
+        medio = str(d.get("establishmentMeans") or "").upper()
+        lista_exoticas = bool(_FUENTE_INTRODUCIDAS.search(str(d.get("source") or "")))
+        if medio == "NATIVE":
+            o["nativa"] = True
+        elif medio in _INTRODUCIDA:
+            o["introducida"] += 1
+            deptos = set(re.findall(r"CO\s*[:\-]\s*(\d{2})", loc))
+            if deptos:
+                o["deptos"] |= deptos
+            else:
+                o["nacional"] = True
+        elif lista_exoticas:
+            o["introducida"] += 1
+        else:
+            o["silvestres"] += 1
+    return o
+
+
+def _nativa(o):
+    """Nativa explícita, o presente en muchas listas silvestres y casi nunca como introducida."""
+    return o["nativa"] or (o["silvestres"] >= 10 and o["silvestres"] >= 5 * o["introducida"])
+
+
+def etiqueta_exotica(ref_exotica, origen):
+    """
+    «Exótica o invasora» de una especie. La lista de referencia (tipo GRIIS)
+    incluye especies nativas del continente que solo son introducidas en otras
+    regiones (p. ej. San Andrés). Si GBIF la muestra como nativa en Colombia, se
+    marca como nativa trasplantada; las invasoras de la referencia solo cambian
+    con una lista que la dé explícitamente como nativa.
+    """
+    nativa = _nativa(origen)
+    if ref_exotica in ("Invasora", "Potencial invasora") and not origen["nativa"]:
+        return ref_exotica
+    if not nativa:
+        if ref_exotica:
+            return ref_exotica
+        return "Introducida (GBIF)" if (origen["nacional"] or origen["deptos"]) else "No listada"
+    if origen["deptos"]:
+        return "Nativa; trasplantada en " + ", ".join(DEPTOS_DANE.get(c, c) for c in sorted(origen["deptos"]))
+    if ref_exotica or origen["nacional"]:
+        return "Nativa; introducida en otras regiones"
+    return "No listada"
+
+
+def es_exotica(valor):
+    """¿Cuenta como exótica? Las nativas trasplantadas en otros departamentos no."""
+    v = str(valor or "")
+    return v not in ("", "No listada", "nan") and not v.startswith("Nativa")
+
+
+def ajustar_a_departamento(esp, departamento):
+    """«Nativa; trasplantada en X» pasa a «Trasplantada en X» si X es el departamento del proyecto."""
+    if esp.empty or "Exótica o invasora" not in esp:
+        return esp
+    nombre = DEPTOS_DANE.get(codigo_depto(departamento) or "", "")
+    if not nombre:
+        return esp
+    esp = esp.copy()
+    m = esp["Exótica o invasora"].astype(str).str.startswith("Nativa; trasplantada") & \
+        esp["Exótica o invasora"].astype(str).str.contains(nombre, regex=False)
+    esp.loc[m, "Exótica o invasora"] = f"Trasplantada en {nombre} (nativa de otras regiones)"
+    return esp
+
+
 def _ficha(clave, ref):
     """Taxonomía, nombre común y categorías de una especie. Marca lo que no se pudo consultar."""
     fallas = []
@@ -263,17 +371,7 @@ def _ficha(clave, ref):
     def buscar(campo):
         return next((ref[n][campo] for n in candidatos if n in ref and ref[n][campo]), "")
 
-    # Listas de distribución de GBIF para Colombia (mismo criterio del repo Hotspots):
-    # completan el listado parcial de endémicas y marcan especies introducidas.
-    endemica_gbif, introducida_gbif = False, False
-    for d in intento(f"/species/{clave}/distributions", {"limit": 300}).get("results", []):
-        lugar = f"{d.get('country') or ''} {d.get('locationId') or ''} {d.get('locality') or ''}".upper()
-        if not re.search(r"\bCO\b|COLOMBIA", lugar):
-            continue
-        if str(d.get("endemic", "")).lower() == "true":
-            endemica_gbif = True
-        if str(d.get("establishmentMeans", "")).upper() in ("INTRODUCED", "INVASIVE", "NATURALISED"):
-            introducida_gbif = True
+    origen = origen_colombia(intento(f"/species/{clave}/distributions", {"limit": 300}).get("results", []))
 
     return {
         "speciesKey": clave, "Orden": s.get("order", ""), "Familia": s.get("family", ""),
@@ -282,8 +380,8 @@ def _ficha(clave, ref):
         "IUCN": iucn or "Sin dato",
         "CITES": buscar("cites") or "No listada",
         "Migratoria": buscar("migratoria") or "No listada",
-        "Endémica": buscar("endemica") or ("Endémica (GBIF)" if endemica_gbif else "No listada"),
-        "Exótica o invasora": buscar("exotica") or ("Introducida (GBIF)" if introducida_gbif else "No listada"),
+        "Endémica": buscar("endemica") or ("Endémica (GBIF)" if origen["endemica"] else "No listada"),
+        "Exótica o invasora": etiqueta_exotica(buscar("exotica"), origen),
         "Otros nombres": ";".join(n for n in sinonimos if n),
         "_fallas": len(fallas),
     }

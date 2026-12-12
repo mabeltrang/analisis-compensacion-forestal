@@ -30,7 +30,7 @@ from shapely.geometry import mapping
 
 from core import aee
 from core import aee_fauna as af
-from core.fauna_secundaria import COLORES as COLORES_GRUPO, resumen as resumen_grupos
+from core.fauna_secundaria import COLORES as COLORES_GRUPO, es_exotica, resumen as resumen_grupos
 
 MORADO = "#5B2C83"
 ROJO = "#d62728"
@@ -133,7 +133,11 @@ def _referencias(ax, res, rango=None):
 
 
 def _leyenda(ax, h):
-    ax.legend(handles=h, fontsize=6.5, loc="upper left", bbox_to_anchor=(1.01, 1), framealpha=0.95)
+    import textwrap
+    for x in h:
+        x.set_label(textwrap.fill(x.get_label(), 55))
+    ax.legend(handles=h, fontsize=6.5, loc="upper left", bbox_to_anchor=(1.01, 1), framealpha=0.95,
+              labelspacing=0.8)
 
 
 def mapa_general(res, fondo=True):
@@ -520,7 +524,7 @@ def tabla_interes_agrupada(F):
         uicn = ", ".join(x if x not in ("Sin dato", "NE", "") else "-" for x in d["IUCN"])
         mads = ", ".join("-" if x in ("No listada", "") else x for x in d["MADS 0126/2024"])
         endem = [e for e, x in zip(d["Especie"], d["Endémica"]) if x != "No listada"]
-        exot = [e for e, x in zip(d["Especie"], d["Exótica o invasora"]) if x != "No listada"]
+        exot = [e for e, x in zip(d["Especie"], d["Exótica o invasora"]) if es_exotica(x)]
         if endem:
             endemismo = "Endémica" if len(endem) == len(d) else f"Endémica: {_abrev(endem)}"
         elif exot:

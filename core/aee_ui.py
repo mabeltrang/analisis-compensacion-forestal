@@ -61,8 +61,34 @@ def _leer_uicn(archivos):
     return uicn.leer(archivos)
 
 
+def _iniciar_uicn_drive():
+    from core import uicn
+    carpeta, cred = uicn.config_drive()
+    if carpeta:
+        uicn.drive_iniciar(carpeta, cred)
+    return carpeta
+
+
 def _cargar_uicn(key):
-    with st.expander("🔴 Lista Roja UICN (opcional)", expanded=False):
+    from core import uicn
+    carpeta = _iniciar_uicn_drive()
+    d = uicn.drive_estado()
+    with st.expander("🔴 Lista Roja UICN", expanded=False):
+        if carpeta:
+            if d["estado"] == "listo":
+                st.success(f"UICN leída de la carpeta de Drive: {len(d['tabla']):,} especies de fauna."
+                           .replace(",", "."))
+                for a in d["avisos"]:
+                    st.warning(a)
+                return
+            if d["estado"] == "cargando":
+                st.info("⏳ Leyendo los ZIP de la UICN desde Drive...")
+                return
+            st.error(f"No se pudo leer la UICN desde Drive: {d['error']}. Revisa que la carpeta esté compartida "
+                     "(lector) con el correo de la cuenta de servicio. Mientras tanto puedes subir los ZIP aquí.")
+        else:
+            st.caption("Para leerla sola, configura el secreto `iucn_drive_folder` con el ID de la carpeta de "
+                       "Drive y compártela (lector) con la cuenta de servicio de Earth Engine.")
         st.caption(
             "Sube los ZIP que descargaste de la Lista Roja («redlist_species_data_...»). Se leen solo en memoria "
             "durante esta sesión: no se guardan ni se suben al repositorio, y del texto de la evaluación solo se "
@@ -86,7 +112,17 @@ def _cargar_uicn(key):
 
 
 def _uicn():
+    """Tabla UICN en uso: la de Drive si está lista; si no, la subida a mano en esta sesión."""
+    from core import uicn
+    d = uicn.drive_estado()
+    if d["estado"] == "listo":
+        return d["tabla"], d["id"]
     return st.session_state.get("uicn_tabla", (None, ""))
+
+
+def _uicn_cargando():
+    from core import uicn
+    return uicn.drive_estado()["estado"] == "cargando"
 
 
 def arrancar(key, datos_kmz, geom, ctx=None, coberturas_proyecto=()):
@@ -94,6 +130,7 @@ def arrancar(key, datos_kmz, geom, ctx=None, coberturas_proyecto=()):
     rangos, grupos, anio = opciones(key)
     if not rangos or not grupos:
         return None
+    _iniciar_uicn_drive()
     cl = proc.clave(datos_kmz, rangos, grupos, anio)
     proc.iniciar(cl, geom=geom, ctx=ctx, rangos=rangos, grupos=grupos, anio=anio,
                  coberturas_proyecto=tuple(coberturas_proyecto))
@@ -142,7 +179,9 @@ def _avance(key):
         cl, t = trabajo(key)
         if not t:
             return
-        if t["estado"] == "corriendo":
+        if t["estado"] == "listo" and _uicn_cargando():
+            st.progress(0.99, text="⏳ Terminando de leer la UICN desde Drive...")
+        elif t["estado"] == "corriendo":
             st.progress(t["avance"], text=f"⏳ {t['texto']}")
             st.caption("Corre en segundo plano: puedes seguir en las otras pestañas. Tarda entre 3 y 8 minutos "
                        "según el tamaño del AEE y los registros de GBIF.")
@@ -162,7 +201,7 @@ def render(key, atc_por_rango=None, prefijo_archivo=None):
     if not t:
         st.info("Carga el KMZ del proyecto para calcular el AEE y la fauna.")
         return None
-    if t["estado"] == "corriendo":
+    if t["estado"] == "corriendo" or (t["estado"] == "listo" and _uicn_cargando()):
         _avance(key)
         return None
     if t["estado"] == "error":
@@ -264,7 +303,7 @@ def render(key, atc_por_rango=None, prefijo_archivo=None):
 def zip_listo(key, atc_por_rango=None):
     """El ZIP del AEE y la fauna si ya está armado (para la pestaña Exportar), o None."""
     cl, t = trabajo(key)
-    if not t or t["estado"] != "listo":
+    if not t or t["estado"] != "listo" or _uicn_cargando():
         return None, t
     res = t["resultado"]
     objetivos = st.session_state.get(f"{key}_obj_{cl}", res["objetivos"])

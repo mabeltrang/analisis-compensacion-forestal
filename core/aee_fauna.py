@@ -281,7 +281,7 @@ def de_interes(esp):
     return esp[esp["MADS 0126/2024"].isin(("CR", "EN", "VU"))
                | esp["IUCN"].isin(("CR", "EN", "VU", "NT"))
                | (esp["Endémica"] != "No listada")
-               | (esp["Exótica o invasora"] != "No listada")]
+               | esp["Exótica o invasora"].map(fs.es_exotica)]
 
 
 def ordenar_por_probabilidad(esp, col_prob):

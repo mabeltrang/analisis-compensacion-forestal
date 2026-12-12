@@ -103,7 +103,7 @@ def fauna_para(res, objetivos, datos_uicn=None):
     z = res["zonas"][res["zona_analisis"]]
     obj = aee.coberturas_objetivo(z, objetivos)
     frac = float(obj["ha"].sum()) / z["ha"] if z["ha"] and not obj.empty else 0.0
-    base = uicn.completar(res["esp_base"], datos_uicn)
+    base = fs.ajustar_a_departamento(uicn.completar(res["esp_base"], datos_uicn), res["ubic"]["departamento"])
     con_uicn = "Hábitat según UICN" in base and bool((base["Hábitat según UICN"] != "").any() or
                                                     (base["Tendencia UICN"] != "").any())
     esp = af.probabilidad(base, res["pts_cob"], objetivos, tipos, nombre_obj,

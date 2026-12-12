@@ -128,3 +128,65 @@ def completar(esp, uicn):
     falta = esp["IUCN"].isin(("", "Sin dato", "NE")) | esp["IUCN"].isna()
     esp.loc[falta & (cat != ""), "IUCN"] = cat[falta & (cat != "")]
     return esp
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# Carpeta de Drive (secreto «iucn_drive_folder», compartida con la cuenta de servicio)
+# ═════════════════════════════════════════════════════════════════════════════
+import threading
+import time
+
+_DRIVE = {"estado": None, "tabla": None, "id": "", "error": "", "avisos": [], "inicio": 0.0}
+_CANDADO = threading.Lock()
+VIGENCIA_S = 24 * 3600          # se vuelve a leer una vez al día
+REINTENTO_S = 10 * 60           # tras un error, espera antes de reintentar
+EXCLUIR_DRIVE = r"plant|alga|flora|fung|hongo"     # los ZIP de plantas no se necesitan
+
+
+def config_drive():
+    """(carpeta, credenciales) desde Streamlit Secrets o variables de entorno; (None, None) si no hay."""
+    import json
+    import os
+    carpeta, cred = None, None
+    try:
+        import streamlit as st
+        carpeta = st.secrets.get("iucn_drive_folder")
+        if "gee_credentials" in st.secrets:
+            cred = dict(st.secrets["gee_credentials"])
+    except Exception:
+        pass
+    carpeta = carpeta or os.environ.get("IUCN_DRIVE_FOLDER")
+    if not cred and os.environ.get("GEE_CREDENTIALS_JSON"):
+        try:
+            cred = json.loads(os.environ["GEE_CREDENTIALS_JSON"])
+        except ValueError:
+            cred = None
+    return (carpeta, cred) if carpeta and cred else (None, None)
+
+
+def drive_iniciar(carpeta, credenciales):
+    """Empieza a leer la UICN de Drive en un hilo (si no está lista, cargando o recién fallida)."""
+    with _CANDADO:
+        e, edad = _DRIVE["estado"], time.time() - _DRIVE["inicio"]
+        if e == "cargando" or (e == "listo" and edad < VIGENCIA_S) or (e == "error" and edad < REINTENTO_S):
+            return _DRIVE
+        _DRIVE.update(estado="cargando", error="", inicio=time.time())
+
+    def correr():
+        try:
+            from core.fauna_fichas import leer_drive
+            archivos = leer_drive(carpeta, credenciales, excluir=EXCLUIR_DRIVE, con_nombres=True)
+            tabla, avisos = leer(archivos)
+            if tabla.empty:
+                raise ValueError("los ZIP de la carpeta no traen evaluaciones de fauna")
+            _DRIVE.update(estado="listo", tabla=tabla, avisos=avisos,
+                          id="drive:" + "|".join(sorted(f"{n}:{len(d)}" for n, d in archivos)))
+        except Exception as ex:
+            _DRIVE.update(estado="error", error=str(ex)[:300])
+
+    threading.Thread(target=correr, daemon=True, name="uicn-drive").start()
+    return _DRIVE
+
+
+def drive_estado():
+    return _DRIVE
