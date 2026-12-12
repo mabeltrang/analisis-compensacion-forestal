@@ -345,8 +345,10 @@ def build_excel(datos):
          ["Zona hidrográfica", p.get("zh", "n/d"), tasas["zh"]]],
         formatos={2: FMT_PCT},
     )
-    hd.nota("Fuente: Hansen et al. (2013), Global Forest Change.")
+    hd.nota("Fuente: Hansen et al. (2013), Global Forest Change v1.13, pérdida 2001–2025 en bosque con dosel "
+            "> 30 % en 2000. TPACB = área de bosque perdida ÷ (área de bosque en 2000 × 25 años).", alto=28)
 
+    n_t = int(prm.get("horizonte_tabla", 5))
     fila_dato = hd.fila + 2
     filas19 = []
     for i, r in enumerate(rangos):
@@ -354,15 +356,20 @@ def build_excel(datos):
         filas19.append([
             f"Jerarquía {i + 1}", f"=INDEX({rango_atc},{i + 1})", r["tasa_bau"],
             f"=B{fr}*C{fr}*{C_FC}",
-            f"=B{fr}*(1-(1-C{fr})^3)*{C_FC}",
-            f"=B{fr}*(1-EXP(-{C_K}*3))*{C_FR}",
+            f"=B{fr}*(1-(1-C{fr})^{n_t})*{C_FC}",
+            f"=B{fr}*(1-EXP(-{C_K}*{n_t}))*{C_FR}",
         ])
     p19, u19 = hd.tabla(
-        "Tabla 19. Proyección de adicionalidad para preservación y restauración a 3 años",
-        ["Rango", "ATC (ha)", "TPACB (%)", "Adicionalidad por preservar (ha/año)",
-         "Adicionalidad por preservar a 3 años (ha)", "Adicionalidad por restaurar a 3 años (ha)"],
+        f"Tabla 20. Proyección de adicionalidad para preservación y restauración a {n_t} años",
+        ["Rango", "ATC (ha)", "TPACB (%)", "Adicionalidad por preservar el primer año (ha/año)",
+         f"Adicionalidad por preservar a {n_t} años (ha)", f"Adicionalidad por restaurar a {n_t} años (ha)"],
         filas19, formatos={1: FMT_HA, 2: FMT_PCT, 3: FMT_HA, 4: FMT_HA, 5: FMT_HA}, alto_encabezado=44,
     )
+    hd.nota("Ecuación 3. Probabilidad de que un área de bosque se pierda al menos una vez en n años: "
+            "P(n) = 1 − (1 − TPACB)ⁿ.  Ecuación 4. Adicionalidad por preservar acumulada a n años (ha) = "
+            "ATC × [1 − (1 − TPACB)ⁿ] × efectividad; la columna «primer año (ha/año)» es ATC × TPACB × "
+            "efectividad.  Ecuación 5. Adicionalidad por restaurar acumulada a n años (ha) = "
+            "ATC × [1 − e^(−k·n)] × efectividad, con k de Poorter et al. (2021) para el ecosistema elegido.", alto=54)
 
     hz = prm["horizontes"]
     for nombre_esc in ("Conservar", "Restaurar", "Mix 50/50"):
@@ -488,11 +495,11 @@ def build_excel(datos):
     hve.nota("Las vedas no modifican el FCAFU ni el área de compensación, pero generan obligaciones "
              "procedimentales ante la CAR. Verifica la norma vigente al momento de radicar.")
 
-    # ── 8. Iniciativas de conservación (Tabla 18) ────────────────────────────
+    # ── 8. Iniciativas de conservación (Tabla 19) ────────────────────────────
     hi = Hoja(wb, "Iniciativas", "Iniciativas de conservación existentes", sub, [26, 30, 40, 26, 18])
     if datos["iniciativas"]:
         hi.tabla(
-            "Tabla 18. Iniciativas de conservación existentes en el municipio, zona y subzona hidrográfica",
+            "Tabla 19. Iniciativas de conservación existentes en el municipio, zona y subzona hidrográfica",
             ["Figura", "Categoría", "Nombre", "Entidad", "Niveles"],
             [[i["figura"], i["categoria"], i["nombre"], i["entidad"], i["niveles"]] for i in datos["iniciativas"]],
             ajustar={0, 1, 2, 3},
@@ -587,7 +594,7 @@ def _hojas_alertas(wb, sub, al):
         h.nota("No se pudieron consultar las alertas al generar este archivo.",
                color="A04A00", italica=False)
         return
-    h.tabla("¿Qué está causando la pérdida de vegetación natural?",
+    h.tabla("Tabla 18. Alertas de pérdida de vegetación natural por unidad espacial",
             list(al["principal"].columns), al["principal"].values.tolist(),
             formatos={3: "#,##0.0"}, ajustar={0, 2, 4}, alto_encabezado=48)
     h.subtitulo("Texto para el plan")

@@ -183,7 +183,8 @@ def deduplicar_iniciativas(filas):
         filas_combo.append({
             'figura':    figura,
             'categoria': categoria,
-            'nombre':    ', '.join(sorted(tags)),
+            'nombre':    ('Sin nombre en la capa (se superpone con: ' + ', '.join(sorted(tags)) + ')'
+                          if tags else 'Sin nombre en la capa'),
             'entidad':   grupo['entidad'].iloc[0],
             'niveles':   ', '.join(niveles),
         })

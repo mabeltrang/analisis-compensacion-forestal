@@ -307,3 +307,20 @@ def test_endemismo_por_registros_y_referencia():
     ref = f.referencia()
     for sp in ("saguinus oedipus", "cebus versicolor", "mesoclemmys dahli"):
         assert ref[sp]["endemica"] == "Sí"
+
+
+def test_redondeo_alertas_como_excel():
+    from core import mapbiomas
+    assert mapbiomas.numero(921.15) == "921,2"
+    assert mapbiomas.numero(1234.5, 0) == "1.235"
+    assert mapbiomas.numero(float("nan")) == "nan"
+
+
+def test_iniciativas_omec_sin_nombre_propio():
+    from core import iniciativas
+    df = iniciativas.deduplicar_iniciativas([
+        {"nivel": "Municipio", "figura": "OMEC", "categoria": "x", "nombre": "Omec,Humedales V3", "entidad": "MADS"},
+        {"nivel": "SZH", "figura": "Area Protegida SINAP", "categoria": "DRMI", "nombre": "Ayapel", "entidad": "PNN"}])
+    omec = df[df.figura == "OMEC"].iloc[0]
+    assert omec.nombre.startswith("Sin nombre en la capa") and "Humedales V3" in omec.nombre
+    assert "Ayapel" in df.nombre.tolist()

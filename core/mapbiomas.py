@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """Cruce de las alertas de MapBiomas Alerta Colombia con las unidades del plan."""
+import math
 import pandas as pd
 import geopandas as gpd
 from shapely import make_valid, wkt
@@ -65,7 +66,10 @@ def caja_envolvente(unidades):
 
 
 def numero(x, dec=1):
-    """1234.5 → '1.234,5'."""
+    """1234.5 → '1.234,5'. Redondea la mitad hacia arriba, como Excel (921,15 → 921,2)."""
+    from decimal import Decimal, ROUND_HALF_UP
+    if math.isfinite(float(x)):
+        x = float(Decimal(repr(float(x))).quantize(Decimal(1).scaleb(-dec), rounding=ROUND_HALF_UP))
     return f"{x:,.{dec}f}".replace(",", "X").replace(".", ",").replace("X", ".")
 
 

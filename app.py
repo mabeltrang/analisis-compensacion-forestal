@@ -2632,7 +2632,7 @@ with tab5:
             "tasas": {"municipio": tasa_bau, "szh": tasa_bau_szh, "zh": tasa_bau_zh},
             "params": {
                 "f_conservar": F_CONSERVAR, "f_restaurar": F_RESTAURAR, "k": K_RESTAURAR,
-                "horizontes": HORIZONTES,
+                "horizontes": HORIZONTES, "horizonte_tabla": 5,
                 "max_anios": min(100, max(40, int(round(-_m.log(0.05) / K_RESTAURAR / 5) * 5))),
             },
             "especies": especies, "amenazadas": amenazadas,
@@ -2644,7 +2644,7 @@ with tab5:
                 "Origen de las especies: World Checklist of Vascular Plants (WCVP), Royal Botanic Gardens, Kew. https://powo.science.kew.org",
                 "Manual de compensaciones del componente biótico 2026 — Resolución 0305 de 2026, MADS.",
                 "Categorías de amenaza nacionales: Resolución 0126 de 2024, MADS. CITES: Apéndices vigentes. IUCN: Lista Roja global.",
-                "Tasa de pérdida de cobertura (TPACB): Hansen et al. (2013) Science 342:850-853. https://doi.org/10.1126/science.1244693",
+                "Tasa de pérdida de cobertura (TPACB): Hansen et al. (2013) Science 342:850-853, Global Forest Change v1.13 (2001–2025), dosel > 30 %. https://doi.org/10.1126/science.1244693",
                 "Efectividad de conservación (0,85): Andam et al. (2008) PNAS https://doi.org/10.1073/pnas.0800437105; Pfaff et al. (2014) World Development https://doi.org/10.1016/j.worlddev.2013.01.011",
                 "Recuperación de cobertura (k por ecosistema): Poorter et al. (2021) Science 374:1370-1376. https://doi.org/10.1126/science.abh3629",
                 "Efectividad de restauración (0,75): Crouzeilles et al. (2017) Science Advances https://doi.org/10.1126/sciadv.1701345; González-M. et al. (2018) IAvH.",
@@ -2680,8 +2680,8 @@ with tab5:
         )
         st.caption(
             "Un solo libro con las tablas del formato de informe: información del proyecto (T3), "
-            "coberturas (T4), FCAFU (T10), rangos y ATC (T9, T11), TPACB (T17), iniciativas (T18), "
-            "adicionalidad (T19 y horizontes), curvas con gráficos, especies y amenaza, vedas, "
+            "coberturas (T4), FCAFU (T10), rangos y ATC (T9, T11), TPACB (T17), alertas (T18), iniciativas (T19), "
+            "adicionalidad (T20 y horizontes), curvas con gráficos, especies y amenaza, vedas, "
             "especies para compensación (T14) y fuentes. Los cálculos van como fórmulas de Excel."
         )
     else:
@@ -2700,12 +2700,12 @@ with tab5:
         st.markdown("- Andam et al. (2008) PNAS — [10.1073/pnas.0800437105](https://doi.org/10.1073/pnas.0800437105)")
         st.markdown("- Pfaff et al. (2014) World Dev — [10.1016/j.worlddev.2013.01.011](https://doi.org/10.1016/j.worlddev.2013.01.011)")
     with c_ref2:
-        st.markdown("**🌱 RESTAURAR — Factor efectividad: 0.75 · k = 0.076**")
-        st.markdown("- Poorter et al. (2016) Nature — [10.1038/nature16469](https://doi.org/10.1038/nature16469)")
+        st.markdown(f"**🌱 RESTAURAR — Factor efectividad: 0.75 · k = {K_RESTAURAR} ({ecosistema_sel})**")
+        st.markdown("- Poorter et al. (2021) Science — [10.1126/science.abh3629](https://doi.org/10.1126/science.abh3629)")
         st.markdown("- Crouzeilles et al. (2017) Sci Adv — [10.1126/sciadv.1701345](https://doi.org/10.1126/sciadv.1701345)")
         st.markdown("- González-M. et al. (2018) IAvH BST Colombia")
     st.caption(
-        "**Tasa BAU:** Hansen et al. (2013) Science 342:850-853 — "
+        "**Tasa BAU:** Hansen et al. (2013) Science 342:850-853, Global Forest Change v1.13 (2001–2025) — "
         "[10.1126/science.1244693](https://doi.org/10.1126/science.1244693)"
     )
 

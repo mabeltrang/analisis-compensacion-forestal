@@ -14,6 +14,7 @@ Fauna potencial del AEE y su probabilidad de presencia en la cobertura objetivo.
    (config/fauna_habitat.csv). Cada especie lleva una justificación escrita.
 """
 import os
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 import geopandas as gpd
@@ -125,6 +126,15 @@ def registros_zona(geom, grupos, anio_desde=None, tope=TOPE_REGISTROS, avance=la
             filas += lote
             avance(f"Descargando registros para cruzar con coberturas ({i}/{len(paginas)})",
                    i / max(len(paginas), 1))
+    # Las páginas que fallan suelen ser por saturación de GBIF con 8 hilos: se reintentan de a una, con pausa.
+    for ronda in range(2):
+        if not fallidas:
+            break
+        pendientes, fallidas[:] = list(fallidas), []
+        for i, p in enumerate(pendientes, 1):
+            avance(f"Reintentando páginas de GBIF que no respondieron ({i}/{len(pendientes)})", i / len(pendientes))
+            time.sleep(3 * (ronda + 1))
+            filas += bajar(p)
     df = pd.DataFrame(filas).drop_duplicates("gbifID") if filas else pd.DataFrame(
         columns=["speciesKey", "Especie", "Grupo", "lat", "lon", "incertidumbre_m", "anio", "gbifID"])
     if fallidas:
