@@ -290,14 +290,20 @@ def zona_aee(ubic, rango):
     """
     ee = _ee()
     nombre_unidad, geom_unidad = unidad(ubic, rango)
-    tol = TOLERANCIA_M[rango]
-    unidad_ee = geom_ee(ee, geom_unidad, tol / 111_000)
+    unidad_ee, fc = _fc_aee(ee, ubic, rango)
+    eco = _gdf_ee(ee, fc, TOLERANCIA_M[rango])
+    return armar_zona(eco, geom_unidad, nombre_unidad, rango)
+
+
+def _fc_aee(ee, ubic, rango):
+    """(unidad en Earth Engine, polígonos del Mapa de Ecosistemas que forman el AEE del rango)."""
+    _, geom_unidad = unidad(ubic, rango)
+    unidad_ee = geom_ee(ee, geom_unidad, TOLERANCIA_M[rango] / 111_000)
     filtro = (ee.Filter.neq if RANGOS[rango]["otro_bioma"] else ee.Filter.eq)("BIOMA_IAvH", ubic["bioma"])
     fc = (ee.FeatureCollection(settings.GEE_ASSETS["ecosistemas"])
           .filterBounds(unidad_ee).filter(filtro)
           .select(["COBERTURA", "GRADO_TRAN", "BIOMA_IAvH"]))
-    eco = _gdf_ee(ee, fc, tol)
-    return armar_zona(eco, geom_unidad, nombre_unidad, rango)
+    return unidad_ee, fc
 
 
 def armar_zona(eco, geom_unidad, nombre_unidad, rango):
@@ -457,6 +463,138 @@ def miniatura_10m(geom, ancho=2048):
            .visualize(min=0, max=len(clases) - 1, palette=[CLASES_10M[c][1] for c in clases])
            .clip(geom_ee(ee, geom, (x1 - x0) / ancho)))
     url = img.getThumbURL({"region": ee.Geometry.Rectangle([x0, y0, x1, y1], None, False),
+                           "dimensions": ancho, "format": "png", "crs": "EPSG:4326"})
+    r = requests.get(url, timeout=180)
+    r.raise_for_status()
+    return r.content, (x0, y0, x1, y1)
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# IDEAM 1:100.000 (Corine Land Cover) frente a ESA WorldCover 10 m
+# ═════════════════════════════════════════════════════════════════════════════
+# Homologación: qué clases de 10 m confirman cada tipo de cobertura CLC. La
+# cobertura válida ante la autoridad es la del IDEAM; la de 10 m muestra dónde,
+# dentro de cada polígono 1:100.000, el terreno es otra cosa.
+NOTA_HOMOLOGACION = {
+    "Pastos limpios": "CLC 2.3.1. A 10 m debe verse pastizal; árboles o arbustal indican pastos arbolados, "
+                      "enmalezados o relictos que el 1:100.000 no separa.",
+    "Pastos": "CLC 2.3. Pastizal o cultivo a 10 m.",
+    "Pastos arbolados o enmalezados": "CLC 2.3.2 y 2.3.3. Mezcla de pastizal con árboles o arbustos.",
+    "Cultivos y mosaicos agrícolas": "CLC 2.1, 2.2 y 2.4.1-2.4.2. Cultivo o pastizal a 10 m.",
+    "Mosaicos con espacios naturales": "CLC 2.4.3-2.4.5. Mezcla de cultivos, pastos y vegetación natural.",
+    "Vegetación secundaria y arbustales": "CLC 3.2.2 y 3.2.3. Arbustal o árboles jóvenes; pastizal indica "
+                                          "potreros en sucesión temprana.",
+    "Bosque": "CLC 3.1. Árboles a 10 m; pastizal o cultivo dentro del polígono indica claros o pérdida.",
+    "Herbazales y sabanas naturales": "CLC 3.2.1. Pastizal natural o arbustal; también humedal herbáceo.",
+    "Agua y humedales": "CLC 4 y 5. Agua, humedal herbáceo o manglar.",
+    "Áreas abiertas sin vegetación": "CLC 3.3. Suelo desnudo o pastizal ralo.",
+    "Áreas artificializadas": "CLC 1. Construido o suelo desnudo.",
+}
+# Categorías del mapa de concordancia
+CONCORDANCIA = {
+    1: ("Concuerda con el IDEAM", "#d9d9d9"),
+    2: ("A 10 m: árboles o arbustal", "#1b7837"),
+    3: ("A 10 m: pastizal, cultivo o suelo", "#f4a582"),
+    4: ("A 10 m: agua o humedal", "#2166ac"),
+    5: ("A 10 m: construido", "#b2182b"),
+}
+_CAT_10M = {10: 2, 20: 2, 95: 2, 30: 3, 40: 3, 60: 3, 100: 3, 70: 3, 80: 4, 90: 4, 50: 5}
+
+
+def tabla_homologacion():
+    filas = []
+    for tipo in [t for t, _ in TIPOS]:
+        if tipo not in COMPATIBLE_10M:
+            continue
+        filas.append({"Tipo de cobertura IDEAM (CLC)": tipo,
+                      "Clases ESA WorldCover que la confirman": ", ".join(CLASES_10M[c][0] for c in sorted(COMPATIBLE_10M[tipo])),
+                      "Nota": NOTA_HOMOLOGACION.get(tipo, "")})
+    return pd.DataFrame(filas)
+
+
+def _imagen_cruce(ee, ubic, rango, nombres):
+    """Imagen con código = id de cobertura IDEAM × 1000 + clase ESA, solo dentro del AEE."""
+    unidad_ee, fc = _fc_aee(ee, ubic, rango)
+    ids = ee.Dictionary({n: i + 1 for i, n in enumerate(nombres)})
+    fc = fc.map(lambda f: f.set("cid", ids.get(ee.String(f.get("COBERTURA")).trim(), 0)))
+    cid = fc.reduceToImage(["cid"], ee.Reducer.first()).rename("cid")
+    cid = cid.updateMask(cid.gt(0)).clip(unidad_ee)
+    return unidad_ee, cid, cid.multiply(1000).add(_wc(ee)).rename("codigo")
+
+
+def _codigos_compatibles(nombres):
+    return [(i + 1) * 1000 + c for i, n in enumerate(nombres)
+            for c in COMPATIBLE_10M.get(tipo_cobertura(n), ())]
+
+
+def cruce_ideam_10m(ubic, zona):
+    """
+    Área (ha) de cada clase ESA 10 m dentro de cada cobertura IDEAM del AEE.
+    Devuelve (matriz por cobertura, resumen por tipo); vacías si no hay coberturas.
+    """
+    cob = zona["coberturas"]
+    if cob.empty:
+        return pd.DataFrame(), pd.DataFrame()
+    ee = _ee()
+    nombres = sorted(cob["COBERTURA"].unique())
+    unidad_ee, _, codigo = _imagen_cruce(ee, ubic, zona["rango"], nombres)
+    escala = ESCALA_10M.get(zona["rango"], 20)
+    r = (ee.Image.pixelArea().divide(10000).addBands(codigo)
+         .reduceRegion(ee.Reducer.sum().group(1, "codigo"), unidad_ee, escala, maxPixels=1e11, tileScale=8)
+         .getInfo())
+    largo = []
+    for g in r.get("groups", []):
+        cod = int(g["codigo"])
+        cid, clase = cod // 1000, cod % 1000
+        if 1 <= cid <= len(nombres):
+            largo.append((nombres[cid - 1], clase, g["sum"]))
+    return armar_cruce(largo)
+
+
+def armar_cruce(largo):
+    """[(cobertura IDEAM, clase ESA, ha)] → (matriz por cobertura, resumen por tipo)."""
+    if not largo:
+        return pd.DataFrame(), pd.DataFrame()
+    df = pd.DataFrame(largo, columns=["Cobertura", "clase", "ha"])
+    df["Tipo"] = df["Cobertura"].map(tipo_cobertura)
+    df["compatible"] = [c in COMPATIBLE_10M.get(t, ()) for c, t in zip(df["clase"], df["Tipo"])]
+    df["Clase ESA"] = df["clase"].map(lambda c: CLASES_10M.get(c, (str(c),))[0])
+
+    def tabla(por):
+        m = df.pivot_table(index=por, columns="Clase ESA", values="ha", aggfunc="sum", fill_value=0)
+        orden = [CLASES_10M[c][0] for c in sorted(CLASES_10M) if CLASES_10M[c][0] in m.columns]
+        m = m[orden]
+        m.columns.name = None
+        tot = m.sum(axis=1)
+        conc = df[df["compatible"]].groupby(por)["ha"].sum().reindex(m.index, fill_value=0)
+        m = m.round(1)
+        m.insert(0, "Área IDEAM (ha)", tot.round(1))
+        m["Concuerda a 10 m (ha)"] = conc.round(1)
+        m["% que concuerda"] = (conc / tot.where(tot > 0) * 100).round(1)
+        m["Difiere (ha)"] = (tot - conc).round(1)
+        return m.sort_values("Área IDEAM (ha)", ascending=False).reset_index()
+
+    matriz = tabla(["Cobertura", "Tipo"]).rename(columns={"Cobertura": "Cobertura IDEAM (CLC)"})
+    resumen = tabla("Tipo").rename(columns={"Tipo": "Tipo de cobertura IDEAM"})
+    return matriz, resumen
+
+
+def miniatura_concordancia(ubic, zona, ancho=2048):
+    """PNG del mapa de concordancia IDEAM vs 10 m (categorías CONCORDANCIA) y su caja en EPSG:4326."""
+    import requests
+    cob = zona["coberturas"]
+    if cob.empty:
+        return None
+    ee = _ee()
+    nombres = sorted(cob["COBERTURA"].unique())
+    _, cid, codigo = _imagen_cruce(ee, ubic, zona["rango"], nombres)
+    compat = _codigos_compatibles(nombres)
+    base = _wc(ee).remap(list(_CAT_10M), list(_CAT_10M.values()), 3)
+    cat = base.where(codigo.remap(compat, [1] * len(compat), 0).eq(1), 1).updateMask(cid.mask())
+    claves = sorted(CONCORDANCIA)
+    vis = cat.visualize(min=1, max=len(claves), palette=[CONCORDANCIA[k][1] for k in claves])
+    x0, y0, x1, y1 = zona["geom"].bounds
+    url = vis.getThumbURL({"region": ee.Geometry.Rectangle([x0, y0, x1, y1], None, False),
                            "dimensions": ancho, "format": "png", "crs": "EPSG:4326"})
     r = requests.get(url, timeout=180)
     r.raise_for_status()

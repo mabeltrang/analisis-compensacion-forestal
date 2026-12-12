@@ -124,7 +124,7 @@ def _uicn_cargando():
     return uicn.drive_estado()["estado"] == "cargando"
 
 
-def arrancar(key, datos_kmz, geom, ctx=None, coberturas_proyecto=()):
+def arrancar(key, datos_kmz, geom, ctx=None, coberturas_proyecto=(), coberturas_geom=None):
     """Lanza (o reutiliza) el cálculo para este KMZ y estas opciones. No bloquea."""
     rangos, grupos, anio = opciones(key)
     if not rangos or not grupos:
@@ -132,7 +132,7 @@ def arrancar(key, datos_kmz, geom, ctx=None, coberturas_proyecto=()):
     _iniciar_uicn_drive()
     cl = proc.clave(datos_kmz, rangos, grupos, anio)
     proc.iniciar(cl, geom=geom, ctx=ctx, rangos=rangos, grupos=grupos, anio=anio,
-                 coberturas_proyecto=tuple(coberturas_proyecto))
+                 coberturas_proyecto=tuple(coberturas_proyecto), coberturas_geom=coberturas_geom)
     st.session_state[f"{key}_clave"] = cl
     return cl
 
@@ -150,19 +150,33 @@ def objetivos_elegidos(key, res):
     return k, nombres
 
 
-def salidas(cl, res, objetivos, atc_por_rango=None, datos_uicn=None, id_uicn=""):
+def _info_plancha():
+    """Datos del formulario para las planchas (proyecto, técnico, tarjeta, logo); None si no hay."""
+    return st.session_state.get("plancha_info")
+
+
+def _id_info(info):
+    if not info:
+        return ""
+    import hashlib
+    logo = hashlib.sha1(info.get("logo") or b"").hexdigest()[:8]
+    return f"{info.get('proyecto')}|{info.get('tecnico')}|{info.get('tarjeta')}|{logo}"
+
+
+def salidas(cl, res, objetivos, atc_por_rango=None, datos_uicn=None, id_uicn="", info=None):
     """Mapas, Excel, Word, KMZ y ZIP de un trabajo; se arman una vez por cobertura objetivo, ATC y UICN."""
-    llave = (cl, tuple(objetivos), tuple(sorted((atc_por_rango or {}).items())), id_uicn)
+    llave = (cl, tuple(objetivos), tuple(sorted((atc_por_rango or {}).items())), id_uicn, _id_info(info))
     with _CANDADO:
         if llave in _SALIDAS:
             return _SALIDAS[llave]
     F = proc.fauna_para(res, objetivos, datos_uicn) if objetivos else None
-    mapas = sal.todos_los_mapas(res, F, objetivos)
+    mapas = sal.todos_los_mapas(res, F, objetivos, info=info)
     s = {"F": F, "mapas": mapas,
          "excel": sal.excel(res, objetivos, F, atc_por_rango),
          "word": sal.word(res, objetivos, mapas, F, atc_por_rango),
          "kmz": sal.kmz(res, objetivos, F)}
-    s["zip"] = sal.zip_todo(res, objetivos, F, mapas, atc_por_rango)
+    base = f"AEE_fauna_{_slug(info['proyecto'])}" if info and info.get("proyecto") else None
+    s["zip"] = sal.zip_todo(res, objetivos, F, mapas, atc_por_rango, base=base)
     with _CANDADO:
         for k in [k for k in _SALIDAS if k[0] == cl]:   # una versión por trabajo
             _SALIDAS.pop(k)
@@ -232,7 +246,7 @@ def render(key, atc_por_rango=None, prefijo_archivo=None):
     if not objetivos:
         st.info("Elige la cobertura objetivo para ver la probabilidad de presencia de la fauna.")
     with st.spinner("Preparando mapas, Excel, Word y KMZ..."):
-        s = salidas(cl, res, objetivos, atc_por_rango, *_uicn())
+        s = salidas(cl, res, objetivos, atc_por_rango, *_uicn(), info=_info_plancha())
     F = s["F"]
     base = prefijo_archivo or f"AEE_fauna_{_slug(u['municipio'])}"
 
@@ -248,6 +262,9 @@ def render(key, atc_por_rango=None, prefijo_archivo=None):
     d[2].download_button("🌍 KMZ con todo (AEE, coberturas, registros)", s["kmz"], f"{base}.kmz",
                          "application/vnd.google-earth.kmz", key=f"{key}_kmz", width="stretch")
 
+    if "proyecto" in s["mapas"]:
+        st.markdown("#### Ecosistemas del proyecto")
+        st.image(s["mapas"]["proyecto"])
     st.markdown("#### Zonificación del AEE por rango")
     st.dataframe(sal.tabla_rangos(res, objetivos, atc_por_rango), hide_index=True, width="stretch")
     st.image(s["mapas"]["general"], caption="Rangos anidados: el contorno morado es el municipio (área de "
@@ -270,6 +287,32 @@ def render(key, atc_por_rango=None, prefijo_archivo=None):
             i1.image(s["mapas"][f"coberturas {r}"])
             if f"10m {r}" in s["mapas"]:
                 i2.image(s["mapas"][f"10m {r}"])
+            matriz, resumen = res.get("cruce", {}).get(r, (None, None))
+            if resumen is not None and not resumen.empty:
+                st.markdown("**IDEAM 1:100.000 frente a ESA 10 m: cuánto de cada cobertura concuerda y qué se ve "
+                            "a 10 m**")
+                for frase in sal._frases_cruce(res, r, objetivos):
+                    st.caption(frase)
+                st.dataframe(resumen, hide_index=True, width="stretch")
+                c1, c2 = st.columns([3, 2])
+                if f"concordancia {r}" in s["mapas"]:
+                    c1.image(s["mapas"][f"concordancia {r}"])
+                with c2.expander("Homologación IDEAM (CLC) → ESA"):
+                    st.dataframe(aee.tabla_homologacion(), hide_index=True, width="stretch")
+                with c2.expander("Detalle por cobertura IDEAM"):
+                    st.dataframe(matriz, hide_index=True, width="stretch")
+            c = res.get("cambio", {}).get(r)
+            if c:
+                from core import aee_cambio
+                st.markdown("**Pérdida de bosque (Hansen) y cambio de coberturas (Esri 10 m)**")
+                for frase in aee_cambio.resumen_texto(z, c):
+                    st.caption(frase)
+                if f"cambio {r}" in s["mapas"]:
+                    st.image(s["mapas"][f"cambio {r}"])
+                c1, c2 = st.columns(2)
+                if not c["tabla_esri"].empty:
+                    c1.dataframe(c["tabla_esri"], hide_index=True, width="stretch")
+                c2.dataframe(c["tabla_perdida"], hide_index=True, width="stretch", height=260)
 
     if F is None:
         return res
@@ -307,4 +350,4 @@ def zip_listo(key, atc_por_rango=None):
         return None, t
     res = t["resultado"]
     objetivos = st.session_state.get(f"{key}_obj_{cl}", res["objetivos"])
-    return salidas(cl, res, objetivos, atc_por_rango, *_uicn()), t
+    return salidas(cl, res, objetivos, atc_por_rango, *_uicn(), info=_info_plancha()), t

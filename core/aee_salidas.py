@@ -29,6 +29,7 @@ from docx.shared import Inches, Pt, RGBColor
 from shapely.geometry import mapping
 
 from core import aee
+from core import aee_cambio, plancha
 from core import aee_fauna as af
 from core.fauna_secundaria import COLORES as COLORES_GRUPO, es_exotica, resumen as resumen_grupos
 
@@ -72,7 +73,26 @@ def nombre_area(res, rango):
 # ═════════════════════════════════════════════════════════════════════════════
 # Mapas estáticos
 # ═════════════════════════════════════════════════════════════════════════════
-def _decorar(ax, bounds, titulo, subtitulo="", fondo=True):
+FUENTES = {
+    "ecosistemas": "Mapa de Ecosistemas IDEAM et al. 2017 (1:100.000); zonificación hidrográfica IDEAM 2013; "
+                   "municipios DANE",
+    "10m": "ESA WorldCover 2021 v200 (10 m); Mapa de Ecosistemas IDEAM 2017",
+    "fauna": "GBIF.org; Mapa de Ecosistemas IDEAM 2017",
+    "proyecto": "KMZ del proyecto; Mapa de Ecosistemas IDEAM 2017",
+}
+
+
+def _lienzo(res, info=None):
+    """Figura simple (pantalla) o plancha oficial (si hay datos del formulario)."""
+    if info:
+        c = res["geom"].centroid
+        return plancha.nueva(info, dict(res["ubic"], centro=(c.x, c.y)))
+    return plt.subplots(figsize=(9, 8))
+
+
+def _decorar(ax, bounds, titulo, subtitulo="", fondo=True, fuentes=""):
+    if plancha.es_plancha(ax.figure):
+        return plancha.decorar(ax.figure, ax, bounds, titulo, subtitulo, fuentes, fondo)
     minx, miny, maxx, maxy = bounds
     m = max(maxx - minx, maxy - miny) * 0.06
     ax.set_xlim(minx - m, maxx + m)
@@ -103,6 +123,8 @@ def _decorar(ax, bounds, titulo, subtitulo="", fondo=True):
 
 
 def _guardar(fig):
+    if plancha.es_plancha(fig):
+        return plancha.guardar(fig)
     buf = io.BytesIO()
     fig.savefig(buf, format="png", bbox_inches="tight", dpi=200)
     plt.close(fig)
@@ -133,6 +155,8 @@ def _referencias(ax, res, rango=None):
 
 
 def _leyenda(ax, h):
+    if plancha.es_plancha(ax.figure):
+        return plancha.leyenda(ax.figure, h)
     import textwrap
     for x in h:
         x.set_label(textwrap.fill(x.get_label(), 55))
@@ -140,9 +164,9 @@ def _leyenda(ax, h):
               labelspacing=0.8)
 
 
-def mapa_general(res, fondo=True):
+def mapa_general(res, fondo=True, info=None):
     """Todos los rangos anidados: deja claro qué es municipio, subzona, zona y bioma."""
-    fig, ax = plt.subplots(figsize=(9, 8))
+    fig, ax = _lienzo(res, info)
     zonas = res["zonas"]
     h = []
     for r in sorted(zonas, key=lambda r: -zonas[r]["ha"]):   # el más grande abajo
@@ -164,14 +188,14 @@ def mapa_general(res, fondo=True):
     h.append(_proyecto(ax, res))
     _leyenda(ax, h)
     _decorar(ax, lim, "Zonificación potencial del AEE por rango",
-             f"Bioma-Unidad Biótica del proyecto: {res['ubic']['bioma']}", fondo)
+             f"Bioma-Unidad Biótica del proyecto: {res['ubic']['bioma']}", fondo, FUENTES["ecosistemas"])
     return _guardar(fig)
 
 
-def mapa_zona(res, rango, objetivos=(), fondo=True):
+def mapa_zona(res, rango, objetivos=(), fondo=True, info=None):
     """Coberturas 1:100.000 del AEE de un rango, con la cobertura objetivo resaltada."""
     z = res["zonas"][rango]
-    fig, ax = plt.subplots(figsize=(9, 8))
+    fig, ax = _lienzo(res, info)
     gpd.GeoSeries([z["geom_unidad"]], crs=4326).plot(ax=ax, color="#eeeeee", lw=0, zorder=1)
     h = [Patch(color="#eeeeee", label="Bioma del proyecto (fuera de este rango)" if aee.RANGOS[rango]["otro_bioma"]
                else "Otros biomas (fuera del AEE)")]
@@ -191,17 +215,17 @@ def mapa_zona(res, rango, objetivos=(), fondo=True):
     h.append(_proyecto(ax, res))
     _leyenda(ax, h)
     _decorar(ax, z["geom_unidad"].bounds, f"AEE {rango}: {nombre_area(res, rango)}",
-             f"{_fmt(z['ha'], 0)} ha · coberturas IDEAM 1:100.000", fondo)
+             f"{_fmt(z['ha'], 0)} ha · coberturas IDEAM 1:100.000", fondo, FUENTES["ecosistemas"])
     return _guardar(fig)
 
 
-def mapa_10m(res, rango, fondo=True):
+def mapa_10m(res, rango, fondo=True, info=None):
     """Imagen ESA WorldCover (10 m) recortada al AEE."""
     if rango not in res.get("miniaturas", {}):
         return None
     png, (x0, y0, x1, y1) = res["miniaturas"][rango]
     z = res["zonas"][rango]
-    fig, ax = plt.subplots(figsize=(9, 8))
+    fig, ax = _lienzo(res, info)
     ax.imshow(plt.imread(io.BytesIO(png)), extent=(x0, x1, y0, y1), zorder=3, interpolation="nearest")
     clases = res.get("detalle_10m", {}).get(rango, {}).get("AEE")
     presentes = set(clases["Clase (10 m)"]) if clases is not None else None
@@ -210,15 +234,15 @@ def mapa_10m(res, rango, fondo=True):
     h.append(_proyecto(ax, res))
     _leyenda(ax, h)
     _decorar(ax, z["geom_unidad"].bounds, f"AEE {rango}: cobertura a 10 m",
-             f"{nombre_area(res, rango)} · ESA WorldCover 2021", fondo)
+             f"{nombre_area(res, rango)} · ESA WorldCover 2021", fondo, FUENTES["10m"])
     return _guardar(fig)
 
 
-def mapa_fauna(res, F, fondo=True):
+def mapa_fauna(res, F, fondo=True, info=None):
     """Registros GBIF de la zona de análisis; resaltados los que caen en la cobertura objetivo."""
     r = F["zona_analisis"]
     z = res["zonas"][r]
-    fig, ax = plt.subplots(figsize=(9, 8))
+    fig, ax = _lienzo(res, info)
     gpd.GeoSeries([z["geom"]], crs=4326).plot(ax=ax, color="#e5f5e0", lw=0, zorder=1)
     h = [Patch(color="#e5f5e0", label=f"AEE {r}: {nombre_area(res, r)}")]
     obj = aee.coberturas_objetivo(z, F["objetivos"])
@@ -240,20 +264,80 @@ def mapa_fauna(res, F, fondo=True):
     h.append(_proyecto(ax, res))
     _leyenda(ax, h)
     _decorar(ax, z["geom_unidad"].bounds, f"Registros de fauna (GBIF) en el AEE {r}",
-             f"Resaltados: registros en {F['nombre_obj'].lower()}", fondo)
+             f"Resaltados: registros en {F['nombre_obj'].lower()}", fondo, FUENTES["fauna"])
     return _guardar(fig)
 
 
-def todos_los_mapas(res, F=None, objetivos=(), fondo=True):
-    mapas = {"general": mapa_general(res, fondo)}
+def mapa_concordancia(res, rango, fondo=True, info=None):
+    """Dónde la cobertura a 10 m (ESA) concuerda con la del IDEAM 1:100.000 y dónde difiere."""
+    if rango not in res.get("concordancia", {}):
+        return None
+    png, (x0, y0, x1, y1) = res["concordancia"][rango]
+    z = res["zonas"][rango]
+    fig, ax = _lienzo(res, info)
+    ax.imshow(plt.imread(io.BytesIO(png)), extent=(x0, x1, y0, y1), zorder=3, interpolation="nearest")
+    h = [Patch(color=c, label=n) for n, c in aee.CONCORDANCIA.values()]
+    h += _referencias(ax, res, rango)
+    h.append(_proyecto(ax, res))
+    _leyenda(ax, h)
+    resumen = res.get("cruce", {}).get(rango, (None, pd.DataFrame()))[1]
+    pct = ""
+    if resumen is not None and not resumen.empty:
+        tot = resumen["Área IDEAM (ha)"].sum()
+        pct = f" · concuerda el {_fmt(resumen['Concuerda a 10 m (ha)'].sum() / tot * 100 if tot else 0)} %"
+    _decorar(ax, z["geom_unidad"].bounds, f"AEE {rango}: IDEAM 1:100.000 frente a ESA 10 m",
+             f"{nombre_area(res, rango)}{pct}", fondo, FUENTES["10m"])
+    return _guardar(fig)
+
+
+def mapa_proyecto(res, fondo=True, info=None):
+    """Ecosistemas del proyecto: polígono y coberturas del KMZ sobre imagen satelital."""
+    cobs = res.get("coberturas_proyecto_geom") or {}
+    fig, ax = _lienzo(res, info)
+    paleta = ["#c7f2c3", "#f5b82e", "#9ecae1", "#fdae6b", "#bcbddc", "#fb9a99", "#ccebc5", "#ffffb3"]
+    h = [Patch(facecolor="none", edgecolor="#f2b705", lw=2, label="Área total")]
+    gpd.GeoSeries([res["geom"]], crs=4326).boundary.plot(ax=ax, color="#f2b705", lw=2.4, zorder=6)
+    bioma = res["ubic"]["bioma"]
+    if cobs:
+        h.append(Patch(color="none", label="ECOSISTEMAS"))
+    for i, (nombre, g) in enumerate(cobs.items()):
+        col = paleta[i % len(paleta)]
+        gpd.GeoSeries([g], crs=4326).plot(ax=ax, color=col, alpha=0.55, edgecolor=col, lw=1.4, zorder=4)
+        h.append(Patch(color=col, alpha=0.8, label=f"{nombre} del {bioma}"))
+    _leyenda(ax, h)
+    u = res["ubic"]
+    _decorar(ax, res["geom"].bounds, f"Ecosistemas del proyecto {info.get('proyecto', '') if info else ''}".strip(),
+             "", fondo, FUENTES["proyecto"])
+    return _guardar(fig)
+
+
+def todos_los_mapas(res, F=None, objetivos=(), fondo=True, info=None):
+    mapas = {}
+    if info:
+        mapas["proyecto"] = mapa_proyecto(res, fondo, info)
+    mapas["general"] = mapa_general(res, fondo, info)
     for r in res["zonas"]:
-        mapas[f"coberturas {r}"] = mapa_zona(res, r, objetivos, fondo)
-        m10 = mapa_10m(res, r, fondo)
+        mapas[f"coberturas {r}"] = mapa_zona(res, r, objetivos, fondo, info)
+        m10 = mapa_10m(res, r, fondo, info)
         if m10:
             mapas[f"10m {r}"] = m10
+        mc = mapa_concordancia(res, r, fondo, info)
+        if mc:
+            mapas[f"concordancia {r}"] = mc
+        if r in res.get("cambio", {}):
+            try:
+                tit = (f"{info['proyecto']} · " if info and info.get("proyecto") else "") + \
+                    f"AEE {r} (~{_fmt(res['zonas'][r]['ha'], 0)} ha) · círculo magenta = proyecto"
+                mapas[f"cambio {r}"] = aee_cambio.figura(res, r, res["cambio"][r], tit)
+            except Exception:
+                pass
     if F:
-        mapas["fauna"] = mapa_fauna(res, F, fondo)
+        mapas["fauna"] = mapa_fauna(res, F, fondo, info)
     return mapas
+
+
+def extension(datos):
+    return "jpg" if datos[:2] == b"\xff\xd8" else "png"
 
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -550,11 +634,23 @@ def tabla_esperada(F, n=40):
 # ═════════════════════════════════════════════════════════════════════════════
 def excel(res, objetivos, F=None, atc_por_rango=None):
     from openpyxl.styles import Alignment, Font, PatternFill
-    hojas = {"Rangos AEE": tabla_rangos(res, objetivos, atc_por_rango)}
+    hojas = {"Texto sugerido": texto_sugerido(res, objetivos, F, atc_por_rango),
+             "Rangos AEE": tabla_rangos(res, objetivos, atc_por_rango)}
     for r, z in res["zonas"].items():
         hojas[f"Coberturas {r}"] = z["tabla"]
         for nombre, t in res.get("detalle_10m", {}).get(r, {}).items():
             hojas[f"10m {r} {'AEE' if nombre == 'AEE' else 'objetivo'}"] = t
+        matriz, resumen = res.get("cruce", {}).get(r, (pd.DataFrame(), pd.DataFrame()))
+        if not resumen.empty:
+            hojas[f"IDEAM vs ESA {r}"] = resumen
+            hojas[f"IDEAM vs ESA detalle {r}"] = matriz
+        c = res.get("cambio", {}).get(r)
+        if c:
+            if not c["tabla_esri"].empty:
+                hojas[f"Cambio Esri 10m {r}"] = c["tabla_esri"]
+            hojas[f"Pérdida Hansen {r}"] = c["tabla_perdida"]
+    if res.get("cruce"):
+        hojas["Homologación IDEAM-ESA"] = aee.tabla_homologacion()
     if F:
         esp, col = F["esp"], F["col_prob"]
         cols = columnas_especies(F)
@@ -574,14 +670,94 @@ def excel(res, objetivos, F=None, atc_por_rango=None):
             df.to_excel(w, sheet_name=hoja, index=False)
             ws = w.sheets[hoja]
             ws.freeze_panes = "A2"
+            if hoja == "Texto sugerido":
+                ws.column_dimensions["A"].width = 34
+                ws.column_dimensions["B"].width = 120
+                for fila in ws.iter_rows(min_row=2):
+                    for c in fila:
+                        c.alignment = Alignment(wrap_text=True, vertical="top")
             for c in ws[1]:
                 c.font = Font(bold=True, color="FFFFFF")
                 c.fill = PatternFill("solid", fgColor=MORADO.lstrip("#"))
                 c.alignment = Alignment(wrap_text=True, vertical="center")
-            for colu in ws.columns:
+            for colu in ([] if hoja == "Texto sugerido" else ws.columns):
                 largo = max(len(str(c.value or "")) for c in colu[:300])
                 ws.column_dimensions[colu[0].column_letter].width = min(max(largo + 2, 10), 70)
     return buf.getvalue()
+
+
+def _frases_cruce(res, r, objetivos):
+    matriz, resumen = res.get("cruce", {}).get(r, (pd.DataFrame(), pd.DataFrame()))
+    if resumen.empty:
+        return []
+    tot = resumen["Área IDEAM (ha)"].sum()
+    conc = resumen["Concuerda a 10 m (ha)"].sum()
+    frases = [f"En el AEE del {r.lower()}, la cobertura a 10 m (ESA WorldCover 2021) concuerda con la del IDEAM "
+              f"1:100.000 en {_fmt(conc, 0)} de {_fmt(tot, 0)} ha ({_fmt(conc / tot * 100 if tot else 0)} %)."]
+    tipos_obj = {aee.tipo_cobertura(o) for o in objetivos}
+    filas = resumen[resumen["Tipo de cobertura IDEAM"].isin(tipos_obj)] if tipos_obj else resumen.head(0)
+    for _, f in pd.concat([filas, resumen.drop(filas.index).head(2)]).iterrows():
+        clases = [c for c in resumen.columns if c in {n for n, _ in aee.CLASES_10M.values()}]
+        reparto = sorted(((f[c], c) for c in clases if f[c] > 0), reverse=True)[:3]
+        txt = ", ".join(f"{c.lower()} {_fmt(v / f['Área IDEAM (ha)'] * 100 if f['Área IDEAM (ha)'] else 0)} %"
+                        for v, c in reparto)
+        frases.append(f"De las {_fmt(f['Área IDEAM (ha)'], 0)} ha de {f['Tipo de cobertura IDEAM'].lower()} "
+                      f"del IDEAM, a 10 m se ven: {txt}.")
+    return frases
+
+
+def texto_sugerido(res, objetivos, F=None, atc_por_rango=None):
+    """Párrafos de apoyo para redactar el PCCB (para copiar y ajustar)."""
+    u = res["ubic"]
+    nom = " y ".join(objetivos).lower() if objetivos else "la cobertura objetivo"
+    filas = []
+
+    def add(seccion, texto):
+        filas.append({"Sección": seccion, "Texto sugerido": texto})
+
+    rangos = "; ".join(f"{r} ({nombre_area(res, r)}): {_fmt(z['ha'], 0)} ha" for r, z in res["zonas"].items())
+    add("Área de influencia y AEE",
+        f"El área de influencia del proyecto corresponde al municipio de {u['municipio']} ({u['departamento']}). "
+        f"Según el Mapa de Ecosistemas (IDEAM et al., 2017), el proyecto está en el {u['bioma']}, en la subzona "
+        f"hidrográfica {u['szh']} y la zona hidrográfica {u['zh']}. El área ecológicamente equivalente (AEE) se "
+        f"delimitó por rangos geográficos según el Manual de Compensaciones (Res. 0305 de 2026): {rangos}.")
+    for r, z in res["zonas"].items():
+        t = z["tabla"]
+        if t.empty:
+            continue
+        top = ", ".join(f"{c['Cobertura'].lower()} ({_fmt(c['% del AEE'])} %)" for _, c in t.head(3).iterrows())
+        obj = aee.coberturas_objetivo(z, objetivos)
+        ha_obj = float(obj["ha"].sum()) if not obj.empty else 0.0
+        add(f"Coberturas del AEE · {r}",
+            f"En el AEE del {r.lower()} predominan {top}. La cobertura que se compensa ({nom}) ocupa "
+            f"{_fmt(ha_obj, 0)} ha ({_fmt(ha_obj / z['ha'] * 100 if z['ha'] else 0)} % del AEE).")
+        fr = _frases_cruce(res, r, objetivos)
+        if fr:
+            add(f"IDEAM frente a 10 m · {r}",
+                " ".join(fr) + " La cartografía oficial para el plan es la del IDEAM (1:100.000, metodología "
+                "Corine Land Cover); la de 10 m se usa como apoyo para ver dentro de cada polígono dónde hay "
+                "árboles, arbustos o pastos que esa escala no separa, y para priorizar predios.")
+        c = res.get("cambio", {}).get(r)
+        if c:
+            add(f"Pérdida de bosque y cambio · {r}", " ".join(aee_cambio.resumen_texto(z, c)) +
+                " La tasa de pérdida de Hansen es la misma fuente usada para la tasa BAU de la adicionalidad.")
+    if atc_por_rango:
+        add("Área a compensar",
+            "Área total a compensar (ATC) por rango: " + "; ".join(
+                f"{r} {_fmt(v, 2)} ha" for r, v in atc_por_rango.items() if v is not None) + ".")
+    if F:
+        esp, col = F["esp"], F["col_prob"]
+        vc = esp[col].value_counts()
+        add("Fauna potencial",
+            f"Con registros de GBIF se identificaron {len(esp)} especies de fauna en el AEE; para {nom}, "
+            f"{int(vc.get('Alta', 0))} tienen probabilidad alta de presencia, {int(vc.get('Media', 0))} media y "
+            f"{int(vc.get('Baja', 0))} baja. " + " ".join(texto_metodo_fauna(res, F)[:2]))
+    add("Selección del predio",
+        f"Se recomienda buscar el predio dentro del AEE del Rango 1 y, si no es posible, del Rango 2, en {nom}, "
+        "preferiblemente donde la cobertura a 10 m confirma pastos (sitios de restauración activa) y cerca de "
+        "parches de bosque o vegetación secundaria que faciliten la conectividad. Verificar en campo la "
+        "cobertura antes de definir el diseño de la siembra.")
+    return pd.DataFrame(filas)
 
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -764,6 +940,21 @@ def word(res, objetivos, mapas, F=None, atc_por_rango=None):
             titulo_tabla(f"Composición a 10 m de {nom.lower()} en el AEE del {r.lower()}.")
             _tabla(doc, t, anchos=[3, 1.5, 1])
         figura(f"10m {r}", f"Cobertura a 10 m del AEE en el {r.lower()} (ESA WorldCover 2021).")
+        fr = _frases_cruce(res, r, objetivos)
+        if fr:
+            doc.add_heading(f"Diferencias entre el IDEAM 1:100.000 y la cobertura a 10 m ({r})", 3)
+            doc.add_paragraph(" ".join(fr) + " La cobertura válida es la del IDEAM; la de 10 m muestra el "
+                              "detalle dentro de cada polígono.")
+            figura(f"concordancia {r}", f"Concordancia entre el IDEAM 1:100.000 y ESA WorldCover 10 m en el AEE "
+                                        f"del {r.lower()}.")
+            titulo_tabla(f"Área de cada clase a 10 m dentro de cada tipo de cobertura IDEAM ({r}).")
+            _tabla(doc, res["cruce"][r][1], letra=7)
+        c = res.get("cambio", {}).get(r)
+        if c:
+            doc.add_heading(f"Pérdida de bosque y cambio de coberturas ({r})", 3)
+            doc.add_paragraph(" ".join(aee_cambio.resumen_texto(z, c)))
+            figura(f"cambio {r}", f"Coberturas Esri 10 m por año, cobertura natural del IDEAM y pérdida arbórea "
+                                  f"de Hansen en el AEE del {r.lower()}.")
 
     doc.add_heading("3. Implicaciones para la siembra", 1)
     doc.add_paragraph(
@@ -836,6 +1027,10 @@ def word(res, objetivos, mapas, F=None, atc_por_rango=None):
         "Marinos de Colombia, escala 1:100.000.",
         "IDEAM (2013). Zonificación y codificación de unidades hidrográficas e hidrogeológicas de Colombia.",
         "Zanaga, D. et al. (2022). ESA WorldCover 10 m 2021 v200. https://doi.org/10.5281/zenodo.7254221",
+        *(["Karra, K. et al. (2021). Global land use/land cover with Sentinel-2 and deep learning. IGARSS 2021. "
+           "Esri Land Cover 10 m (Impact Observatory).",
+           "Hansen, M. C. et al. (2013). High-resolution global maps of 21st-century forest cover change. "
+           "Science 342: 850-853. https://doi.org/10.1126/science.1244693"] if res.get("cambio") else []),
         "Ministerio de Ambiente y Desarrollo Sostenible (2026). Resolución 0305 de 2026, Manual de Compensaciones "
         "del Componente Biótico.",
         "Ministerio de Ambiente y Desarrollo Sostenible (2024). Lista de especies silvestres amenazadas, Resolución "
@@ -853,20 +1048,24 @@ def word(res, objetivos, mapas, F=None, atc_por_rango=None):
 # ═════════════════════════════════════════════════════════════════════════════
 # ZIP con todo
 # ═════════════════════════════════════════════════════════════════════════════
-def zip_todo(res, objetivos, F=None, mapas=None, atc_por_rango=None, extras=None):
+def zip_todo(res, objetivos, F=None, mapas=None, atc_por_rango=None, extras=None, base=None):
     """
     ZIP con Excel, Word, KMZ, mapas PNG y tablas CSV del AEE y la fauna.
     `extras`: {nombre_archivo: bytes} que se agregan tal cual (p. ej. el Excel del plan).
     """
     mapas = mapas if mapas is not None else todos_los_mapas(res, F, objetivos)
-    base = f"AEE_fauna_{res['ubic']['municipio']}".replace(" ", "_")
+    base = base or f"AEE_fauna_{res['ubic']['municipio']}".replace(" ", "_")
     archivos = dict(extras or {})
     archivos[f"{base}.xlsx"] = excel(res, objetivos, F, atc_por_rango)
     archivos[f"{base}.docx"] = word(res, objetivos, mapas, F, atc_por_rango)
     archivos[f"{base}.kmz"] = kmz(res, objetivos, F)
-    for nombre, png in mapas.items():
-        if png:
-            archivos[f"mapas/{nombre.replace(' ', '_')}.png"] = png
+    for nombre, img in mapas.items():
+        if img:
+            archivos[f"mapas/{nombre.replace(' ', '_')}.{extension(img)}"] = img
+    for r in res.get("cruce", {}):
+        matriz, resumen = res["cruce"][r]
+        if not matriz.empty:
+            archivos[f"datos/IDEAM_vs_ESA_{r.replace(' ', '_')}.csv"] = matriz.to_csv(index=False).encode("utf-8-sig")
     for r, z in res["zonas"].items():
         archivos[f"datos/coberturas_AEE_{r.replace(' ', '_')}.csv"] = z["tabla"].to_csv(index=False).encode("utf-8-sig")
     if F:

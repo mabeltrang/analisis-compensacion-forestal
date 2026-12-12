@@ -5,14 +5,38 @@ Aplicación en Streamlit para preparar los Planes de Compensación del Component
 
 ## Qué hace
 
-Una sola herramienta, con el aspecto de las demás de la plataforma Unergy: un formulario con el **nombre del
-proyecto**, el **KMZ del proyecto** (carpetas «Proyecto» y «Coberturas vegetales») y el **inventario forestal**,
-más unas opciones avanzadas plegadas (DAP mínimo, CAR, rangos del AEE, grupos de fauna). Al pulsar **Ejecutar**
-sale todo en una sola página, en el orden del plan, con un índice arriba:
+Dos herramientas en la misma app, con el aspecto de las demás de la plataforma Unergy (menú arriba):
+
+**Compensación.** Formulario con el **nombre del proyecto**, el **técnico forestal** y su **tarjeta profesional**,
+el **logo** (opcional; por defecto el de Unergy), el **KMZ del proyecto** (carpetas «Proyecto» y «Coberturas
+vegetales») y el **inventario forestal**, más unas opciones avanzadas plegadas. Al pulsar **Ejecutar** los
+insumos se guardan (`core/corridas.py`) y los resultados se abren en una **pestaña nueva** del navegador
+(`?corrida=<id>`), todo en una sola página con índice:
 
 Contexto → FCAFU → ATC por rango → **AEE y fauna** → Adicionalidad → Alertas → Amenaza y vedas →
-Especies para siembra → Descargas (un **ZIP con todo**: Excel del plan, Excel y Word del AEE y la fauna, KMZ,
-mapas y CSV; los archivos llevan el nombre del proyecto).
+Especies para siembra → Descargas (un **ZIP con todo**: Excel del plan, Excel del AEE con hoja de **texto
+sugerido**, Word, KMZ, **planchas en JPG** y CSV; los archivos llevan el nombre del proyecto).
+
+**Especies en veda.** Se sube un listado de especies (Excel, CSV o TXT; sirve el inventario) o se escriben los
+nombres, y devuelve la categoría de amenaza (MADS, CITES, UICN) y la veda nacional o de las 31 CAR, con Excel.
+
+### Planchas
+
+`core/plancha.py` arma cada mapa con el formato oficial (carta horizontal): mapa sobre imagen satelital con
+coordenadas, título del proyecto, logo, datos del mapa y «Elaborado por» con la tarjeta profesional,
+convenciones, localización (Colombia, departamento y municipio), sistema de referencia, fuentes y escala
+numérica y gráfica. Mapas: ecosistemas del proyecto (coberturas del KMZ), zonificación del AEE, coberturas
+IDEAM por rango, cobertura a 10 m, concordancia IDEAM frente a 10 m y registros de fauna.
+
+### IDEAM 1:100.000 frente a ESA 10 m, y pérdida de bosque
+
+- **Cruce IDEAM × ESA** (`aee.cruce_ideam_10m`): hectáreas de cada clase de ESA WorldCover dentro de cada
+  cobertura IDEAM (Corine Land Cover) del AEE, con una tabla de homologación (qué clases de 10 m confirman cada
+  tipo CLC), el porcentaje que concuerda y un mapa de dónde difiere (árboles donde el IDEAM dice pastos, pastos
+  donde dice bosque...). La cobertura válida es la del IDEAM; la de 10 m da el detalle.
+- **Cambio** (`core/aee_cambio.py`): Esri Land Cover 10 m por año (2017, 2022, 2024), cobertura natural del IDEAM
+  y Hansen (dosel en 2000 y pérdida por año, la misma fuente de la tasa BAU), en una figura de seis paneles y
+  tablas por año.
 
 ### AEE, coberturas y fauna: cómo funciona
 
@@ -56,12 +80,15 @@ las demás secciones. Tarda entre 3 y 8 minutos.
 ## Estructura
 
 ```
-app.py                         La herramienta: formulario y resultados en una sola página
+app.py                         Las dos herramientas: formulario, resultados (pestaña nueva) y vedas
 core/
   aee.py                       AEE por rango, coberturas 1:100.000 y 10 m (Earth Engine + shapely)
   aee_proceso.py               Proceso completo en segundo plano (AEE → 10 m → GBIF → cruce)
   aee_ui.py                    Sección AEE y fauna (progreso, mapas, tablas, descargas)
   estilo_unergy.py             Aspecto de herramienta de la plataforma Unergy (CSS y encabezado)
+  plancha.py                   Planchas con el formato oficial (logo, técnico, localización, escala)
+  aee_cambio.py                Esri 10 m por año, IDEAM natural y Hansen (pérdida de bosque)
+  corridas.py                  Insumos guardados para abrir los resultados en otra pestaña
   aee_fauna.py                 Registros GBIF × coberturas y probabilidad de presencia
   aee_salidas.py               KMZ, mapas, Excel, Word y ZIP del AEE y la fauna
   fauna_secundaria.py          Consultas a GBIF y categorías de amenaza

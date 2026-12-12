@@ -27,7 +27,7 @@ ZONA_ANALISIS_DEFECTO = "Rango 2"
 
 
 def calcular(geom, ctx=None, rangos=RANGOS_DEFECTO, zona_analisis=ZONA_ANALISIS_DEFECTO,
-             grupos=None, anio=None, coberturas_proyecto=(), avance=lambda t, p: None):
+             grupos=None, anio=None, coberturas_proyecto=(), avance=lambda t, p: None, coberturas_geom=None):
     grupos = list(grupos or fs.GRUPOS)
     geom = aee.solo_2d(geom)
     avisos = []
@@ -63,10 +63,27 @@ def calcular(geom, ctx=None, rangos=RANGOS_DEFECTO, zona_analisis=ZONA_ANALISIS_
         except Exception as e:
             avisos.append(f"No se pudo descargar la imagen a 10 m del {r}: {e}")
 
+    cruce, concordancia, cambio = {}, {}, {}
+    for i, (r, z) in enumerate(zonas.items()):
+        avance(f"{r}: IDEAM 1:100.000 frente a ESA 10 m", 0.18 + 0.12 * i / len(zonas))
+        try:
+            cruce[r] = aee.cruce_ideam_10m(ubic, z)
+            mc = aee.miniatura_concordancia(ubic, z, 2048 if r in ("Rango 1", "Rango 4") else 3000)
+            if mc:
+                concordancia[r] = mc
+        except Exception as e:
+            avisos.append(f"No se pudo comparar el IDEAM con la cobertura a 10 m del {r}: {e}")
+        avance(f"{r}: pérdida de bosque (Hansen) y cambio de coberturas (Esri 10 m)", 0.18 + 0.12 * (i + 0.5) / len(zonas))
+        try:
+            from core import aee_cambio
+            cambio[r] = aee_cambio.calcular(z)
+        except Exception as e:
+            avisos.append(f"No se pudo calcular la pérdida de bosque y el cambio de coberturas del {r}: {e}")
+
     areas = {f"AEE {r}": z["geom"] for r, z in zonas.items()}
     esp, _, fuentes, notas = fs.consultar(
         areas, grupos, anio, max_puntos=0, puntos_amenazadas=False,
-        avance=lambda t, p: avance(f"GBIF · {t}", 0.2 + 0.5 * min(p, 1)))
+        avance=lambda t, p: avance(f"GBIF · {t}", 0.3 + 0.4 * min(p, 1)))
     if esp.empty:
         raise RuntimeError("GBIF no tiene registros de fauna en el AEE.")
 
@@ -87,7 +104,8 @@ def calcular(geom, ctx=None, rangos=RANGOS_DEFECTO, zona_analisis=ZONA_ANALISIS_
     pts_cob["Especie"] = pts_cob["speciesKey"].map(nombre).fillna(pts_cob["Especie"])
     avance("Listo", 1.0)
     return dict(geom=geom, ubic=ubic, zonas=zonas, objetivos=objetivos, detalle_10m=detalle,
-                miniaturas=miniaturas, esp_base=esp, pts_cob=pts_cob, fuentes=fuentes,
+                miniaturas=miniaturas, cruce=cruce, concordancia=concordancia, cambio=cambio,
+                coberturas_proyecto_geom=dict(coberturas_geom or {}), esp_base=esp, pts_cob=pts_cob, fuentes=fuentes,
                 notas=notas, avisos=avisos, grupos=grupos, anio=anio, zona_analisis=zona_analisis,
                 total_registros=total, fecha=time.strftime("%Y-%m-%d"))
 

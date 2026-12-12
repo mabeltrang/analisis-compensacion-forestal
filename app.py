@@ -12,7 +12,7 @@ Cambios v7:
 
 import streamlit as st
 import pandas as pd
-import os, re, tempfile, io
+import datetime, os, re, tempfile, io
 from openpyxl.styles import Font, Alignment, PatternFill
 from openpyxl.utils import get_column_letter
 
@@ -28,7 +28,7 @@ from config.generos_alta_amenaza import es_genero_alta_amenaza
 from config.zonas_vida import detectar_zona_vida, ZONAS_VIDA
 from core import alertas_ui
 from core.siembra import leer_especies_inventario, armar_lista_siembra
-from core import aee_ui, estilo_unergy
+from core import aee_ui, corridas, estilo_unergy
 
 # ══════════════════════════════════════════════════════════════════════════════
 # CONFIG Y ESTILOS
@@ -38,6 +38,23 @@ st.set_page_config(
     page_icon="🌿",
     layout="wide",
 )
+
+
+# Dos herramientas en la misma app (menú arriba): la página elegida decide qué se muestra.
+def _herramienta_compensacion():
+    pass
+
+
+def _herramienta_vedas():
+    pass
+
+
+_PAGINA = st.navigation([
+    st.Page(_herramienta_compensacion, title="Compensación", icon=":material/forest:", url_path="compensacion",
+            default=True),
+    st.Page(_herramienta_vedas, title="Especies en veda", icon=":material/rule:", url_path="especies-en-veda"),
+], position="top")
+_ES_VEDAS = _PAGINA.title == "Especies en veda"
 
 PURPLE      = "#7B4CC9"
 PURPLE_DARK = "#2D1B4E"
@@ -425,11 +442,19 @@ st.markdown(f"""
 
 # ── Aspecto de herramienta de la plataforma Unergy ────────────────────────────
 st.markdown(estilo_unergy.CSS, unsafe_allow_html=True)
-st.markdown(estilo_unergy.encabezado(
-    seccion="Forestal", herramienta="Compensación", volver="Forestal tools",
-    titulo="Compensación biótica",
-    descripcion="Plan de compensación por pérdida de biodiversidad con la autoridad ambiental del proyecto",
-    nota="Manual 2026 · Res. 0305/2026 MADS"), unsafe_allow_html=True)
+if _ES_VEDAS:
+    st.markdown(estilo_unergy.encabezado(
+        seccion="Forestal", herramienta="Especies en veda", volver="Forestal tools",
+        titulo="Especies en veda y amenazadas",
+        descripcion="Categoría de amenaza (MADS, CITES, UICN) y veda nacional o de las 31 CAR para un listado de "
+                    "especies",
+        nota="Res. 0126/2024 MADS · vedas nacionales y regionales"), unsafe_allow_html=True)
+else:
+    st.markdown(estilo_unergy.encabezado(
+        seccion="Forestal", herramienta="Compensación", volver="Forestal tools",
+        titulo="Compensación biótica",
+        descripcion="Plan de compensación por pérdida de biodiversidad con la autoridad ambiental del proyecto",
+        nota="Manual 2026 · Res. 0305/2026 MADS"), unsafe_allow_html=True)
 
 
 def _metric_card(label, value, sub=""):
@@ -477,32 +502,6 @@ def _badge(cat):
 
 
 # ══════════════════════════════════════════════════════════════════════════════
-with st.form("herramienta", border=True):
-    nombre_proyecto = st.text_input("Proyecto :red[*]", key="f_proyecto")
-    impacto_file = st.file_uploader("KMZ del proyecto :red[*]", type=["kmz", "kml"], key="f_kmz")
-    st.caption("Carpetas «Proyecto» (polígono de impacto) y «Coberturas vegetales» (una por tipo de cobertura).")
-    excel_file = st.file_uploader("Inventario forestal :red[*]", type=["xlsx", "xls"], key="f_inventario")
-    st.caption("Columnas: Nombre científico, DAP a (m), Cobertura y AB t (m2) (opcional).")
-    with st.expander("Opciones avanzadas"):
-        _c1, _c2 = st.columns(2)
-        dap_min = _c1.number_input(
-            "DAP mínimo (cm)", min_value=1.0, max_value=30.0,
-            value=float(settings.DAP_MIN_DEFAULT), step=0.5, help="CAP ≥ 31 cm → DAP ≈ 9.87 cm")
-        from config.vedas import VEDAS_REGIONALES as _VEDAS_REGIONALES_FORM
-        car_proyecto = _c2.selectbox(
-            "Autoridad ambiental (CAR)", options=[""] + sorted(_VEDAS_REGIONALES_FORM.keys()),
-            format_func=lambda c: c or "Automática (por municipio)",
-            help="Vacía = se detecta sola por el municipio del polígono de impacto.")
-        aee_ui.campos_opciones("aee")
-    _ejecutar = st.form_submit_button("Ejecutar", icon=":material/send:", type="primary")
-
-if _ejecutar:
-    _faltan = [n for n, v in (("Proyecto", nombre_proyecto.strip()), ("KMZ del proyecto", impacto_file),
-                              ("Inventario forestal", excel_file)) if not v]
-    st.session_state["ejecutado"] = not _faltan
-    if _faltan:
-        st.error("Falta: " + ", ".join(_faltan) + ".")
-_slug_proyecto = re.sub(r"[^\w-]+", "_", (nombre_proyecto or "").strip()).strip("_")
 
 # ════════════════════════════════════════════════════════════════════════
 # FUNCIÓN REUTILIZABLE — CONSULTA ESTADO DE AMENAZA
@@ -1122,6 +1121,31 @@ def _excel_vedas_por_cars(cars, incluir_nacional=True):
     return buf.getvalue()
 
 
+def _nombres_de_archivo(archivo):
+    """
+    Nombres científicos de un listado subido (Excel, CSV o texto): la columna cuyo
+    encabezado tenga «cient», «especie» o «nombre»; si no, la primera columna con texto.
+    Devuelve (nombres sin repetir, columna usada).
+    """
+    import unicodedata
+    nombre = archivo.name.lower()
+    datos = archivo.getvalue()
+    if nombre.endswith(".txt"):
+        filas = datos.decode("utf-8", errors="ignore").splitlines()
+        return list(dict.fromkeys(f.strip() for f in filas if f.strip())), "texto"
+    if nombre.endswith(".csv"):
+        df = pd.read_csv(io.BytesIO(datos), sep=None, engine="python", encoding_errors="ignore")
+    else:
+        df = pd.read_excel(io.BytesIO(datos))
+    norm = lambda t: unicodedata.normalize("NFKD", str(t)).encode("ascii", "ignore").decode().lower()
+    col = next((c for clave in ("cientif", "especie", "nombre") for c in df.columns if clave in norm(c)), None)
+    if col is None:
+        col = next((c for c in df.columns if df[c].astype(str).str.contains(r"[A-Za-z]{3,}\s+[a-z]{3,}").any()),
+                   df.columns[0])
+    nombres = [str(v).strip() for v in df[col].dropna() if str(v).strip() and str(v).strip().lower() != "nan"]
+    return list(dict.fromkeys(nombres)), str(col)
+
+
 def _render_tab_consulta_vedas(key_suffix="", todas_vedas=None, car_proyecto=""):
     """Tab único: Consulta de amenaza + cruce de vedas (nacional y las 31 CAR),
     más el cruce con el inventario (si hay uno cargado) y el navegador de
@@ -1141,10 +1165,23 @@ def _render_tab_consulta_vedas(key_suffix="", todas_vedas=None, car_proyecto="")
         "reubicación, censo 100%). Verifica siempre la norma vigente al momento de radicación."
     )
 
+    archivo_lista = st.file_uploader(
+        "Listado de especies (Excel, CSV o TXT)", type=["xlsx", "xls", "csv", "txt"],
+        key=f"lista_especies{key_suffix}",
+        help="Se usa la columna de nombre científico (o la primera con nombres). También sirve el inventario "
+             "forestal.")
+    nombres_archivo = []
+    if archivo_lista is not None:
+        try:
+            nombres_archivo, _col_lista = _nombres_de_archivo(archivo_lista)
+            st.caption(f"{len(nombres_archivo)} especies leídas de la columna «{_col_lista}».")
+        except Exception as e:
+            st.error(f"No pude leer el listado: {e}")
+
     col_input, col_opts = st.columns([3, 1])
     with col_input:
         lista_raw = st.text_area(
-            "Nombres científicos (uno por línea)",
+            "O escribe los nombres científicos (uno por línea)",
             placeholder="Cedrela odorata\nSwietenia macrophylla\nCattleya trianae\nQuercus humboldtii",
             height=180,
             key=f"consulta_especies_input{key_suffix}",
@@ -1174,7 +1211,7 @@ def _render_tab_consulta_vedas(key_suffix="", todas_vedas=None, car_proyecto="")
         )
 
     if st.button("🔍 Consultar", key=f"btn_consulta_sp{key_suffix}", type="primary"):
-        nombres = [n.strip() for n in lista_raw.splitlines() if n.strip()]
+        nombres = list(dict.fromkeys(nombres_archivo + [n.strip() for n in lista_raw.splitlines() if n.strip()]))
         if not nombres:
             st.warning("Ingresa al menos un nombre de especie.")
         else:
@@ -1287,6 +1324,7 @@ def _render_tab_consulta_vedas(key_suffix="", todas_vedas=None, car_proyecto="")
                     buf = io.BytesIO()
                     with pd.ExcelWriter(buf, engine="openpyxl") as xw:
                         df_excel.to_excel(xw, index=False, sheet_name="Consulta amenaza y vedas")
+                        df_res.to_excel(xw, index=False, sheet_name="Detalle con vedas")
                     st.download_button(
                         "⬇️ Descargar Excel",
                         data=buf.getvalue(),
@@ -1607,9 +1645,84 @@ def _render_tab_especies_zv(key_suffix="", zv_auto=None, zv_motivo="", inventari
 # ══════════════════════════════════════════════════════════════════════════════
 # PANTALLA DE BIENVENIDA
 # ══════════════════════════════════════════════════════════════════════════════
-if not (st.session_state.get("ejecutado") and impacto_file and excel_file):
+# ══════════════════════════════════════════════════════════════════════════════
+# HERRAMIENTA 2: ESPECIES EN VEDA
+# ══════════════════════════════════════════════════════════════════════════════
+if _ES_VEDAS:
+    _render_tab_consulta_vedas(key_suffix="_herr", todas_vedas=None, car_proyecto="")
+    st.stop()
+
+# ══════════════════════════════════════════════════════════════════════════════
+# HERRAMIENTA 1: FORMULARIO (los resultados se abren en otra pestaña)
+# ══════════════════════════════════════════════════════════════════════════════
+_corrida_id = st.query_params.get("corrida")
+if not _corrida_id:
+    with st.form("herramienta", border=True):
+        _nombre = st.text_input("Proyecto :red[*]", key="f_proyecto")
+        _c1, _c2 = st.columns(2)
+        _tecnico = _c1.text_input("Técnico forestal :red[*]", key="f_tecnico",
+                                  help="Aparece en las planchas: «Elaborado por».")
+        _tarjeta = _c2.text_input("Tarjeta profesional :red[*]", key="f_tarjeta", placeholder="Ej.: 00000-000000 ANT")
+        _logo = st.file_uploader("Logo", type=["png", "jpg", "jpeg"], key="f_logo",
+                                 help="Opcional. Si no subes uno, las planchas llevan el de Unergy.")
+        _kmz = st.file_uploader("KMZ del proyecto :red[*]", type=["kmz", "kml"], key="f_kmz")
+        st.caption("Carpetas «Proyecto» (polígono de impacto) y «Coberturas vegetales» (una por tipo de cobertura).")
+        _inv = st.file_uploader("Inventario forestal :red[*]", type=["xlsx", "xls"], key="f_inventario")
+        st.caption("Columnas: Nombre científico, DAP a (m), Cobertura y AB t (m2) (opcional).")
+        with st.expander("Opciones avanzadas"):
+            _c1, _c2 = st.columns(2)
+            _dap = _c1.number_input(
+                "DAP mínimo (cm)", min_value=1.0, max_value=30.0,
+                value=float(settings.DAP_MIN_DEFAULT), step=0.5, help="CAP ≥ 31 cm → DAP ≈ 9.87 cm")
+            from config.vedas import VEDAS_REGIONALES as _VEDAS_REGIONALES_FORM
+            _car = _c2.selectbox(
+                "Autoridad ambiental (CAR)", options=[""] + sorted(_VEDAS_REGIONALES_FORM.keys()),
+                format_func=lambda c: c or "Automática (por municipio)",
+                help="Vacía = se detecta sola por el municipio del polígono de impacto.")
+            aee_ui.campos_opciones("aee")
+        _ejecutar = st.form_submit_button("Ejecutar", icon=":material/send:", type="primary")
+
+    if _ejecutar:
+        _faltan = [n for n, v in (("Proyecto", _nombre.strip()), ("Técnico forestal", _tecnico.strip()),
+                                  ("Tarjeta profesional", _tarjeta.strip()), ("KMZ del proyecto", _kmz),
+                                  ("Inventario forestal", _inv)) if not v]
+        if _faltan:
+            st.error("Falta: " + ", ".join(_faltan) + ".")
+        else:
+            _id = corridas.guardar({
+                "proyecto": _nombre.strip(), "tecnico": _tecnico.strip(), "tarjeta": _tarjeta.strip(),
+                "logo": _logo.getvalue() if _logo else None,
+                "kmz": (_kmz.name, _kmz.getvalue()), "inventario": (_inv.name, _inv.getvalue()),
+                "dap_min": _dap, "car": _car, "fecha": datetime.date.today(),
+                "aee_rangos": list(st.session_state["aee_rangos"]),
+                "aee_grupos": list(st.session_state["aee_grupos"]),
+                "aee_anio": int(st.session_state["aee_anio"]),
+            })
+            st.html(f"<script>window.open(window.location.pathname + '?corrida={_id}', '_blank');</script>",
+                    unsafe_allow_javascript=True)
+            st.success("Listo: los resultados se abren en una pestaña nueva del navegador. Si el navegador "
+                       "bloqueó la ventana emergente, usa el botón.")
+            st.link_button("Ver resultados", f"?corrida={_id}", icon=":material/open_in_new:", type="primary")
     st.markdown(estilo_unergy.que_calcula(), unsafe_allow_html=True)
     st.stop()
+
+# ── Pestaña de resultados: insumos de la corrida guardada ──
+_datos_corrida = corridas.cargar(_corrida_id)
+if not _datos_corrida:
+    st.error("Esta corrida ya no está disponible (pasaron más de 3 días o el servidor se reinició). "
+             "Vuelve a ejecutar la herramienta.")
+    st.link_button("Nueva corrida", "./", icon=":material/arrow_back:")
+    st.stop()
+nombre_proyecto = _datos_corrida["proyecto"]
+impacto_file = corridas.Archivo(*_datos_corrida["kmz"])
+excel_file = corridas.Archivo(*_datos_corrida["inventario"])
+dap_min = _datos_corrida["dap_min"]
+car_proyecto = _datos_corrida["car"]
+for _k in ("aee_rangos", "aee_grupos", "aee_anio"):
+    st.session_state[_k] = _datos_corrida[_k]
+st.session_state["plancha_info"] = {k: _datos_corrida.get(k) for k in ("proyecto", "tecnico", "tarjeta", "logo",
+                                                                       "fecha")}
+_slug_proyecto = re.sub(r"[^\w-]+", "_", nombre_proyecto.strip()).strip("_")
 
 # ══════════════════════════════════════════════════════════════════════════════
 # PROCESAMIENTO
@@ -1680,8 +1793,12 @@ if _cob_err:
 # (no bloquea: mientras corre se puede trabajar en las demás pestañas)
 _aee_error = None
 try:
+    try:
+        _geom_cob = inputs.geometrias_coberturas_kmz(impacto_file.getvalue(), impacto_file.name)
+    except Exception:
+        _geom_cob = {}
     aee_ui.arrancar("aee", impacto_file.getvalue(), gdf_impacto.to_crs(4326).union_all(), ctx,
-                    list(coberturas_kmz))
+                    list(coberturas_kmz), coberturas_geom=_geom_cob)
 except Exception as e:
     _aee_error = str(e)
 

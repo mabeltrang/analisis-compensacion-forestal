@@ -19,6 +19,8 @@ RADIO_TARJETA = "16px"
 ZONAS_CARGA = {
     "f_kmz": "Elige o suelta un archivo (.kmz, .kml)",
     "f_inventario": "Elige o suelta un archivo (.xlsx, .xls)",
+    "f_logo": "Elige o suelta el logo (.png, .jpg) · vacío = Unergy",
+    "lista_especies_herr": "Elige o suelta el listado (.xlsx, .csv, .txt)",
 }
 
 _zonas = "\n".join(
@@ -152,10 +154,11 @@ def que_calcula():
     return (
         '<div class="u-intro">Con el KMZ y el inventario calcula, en una sola corrida: '
         '<b>contexto</b> (municipio, CAR, bioma, subzona), <b>FCAFU</b> por cobertura, <b>ATC</b> por rango, '
-        '<b>AEE</b> por rango con sus coberturas (IDEAM 1:100.000 y 10 m) y la <b>fauna</b> de GBIF con su '
-        'probabilidad en la cobertura a compensar, <b>adicionalidad</b>, <b>alertas</b> de pérdida reciente, '
-        '<b>amenaza y vedas</b> y <b>especies para siembra</b>. Al final, un ZIP con el Excel, el Word, '
-        'el KMZ y los mapas.</div>'
+        '<b>AEE</b> por rango con sus coberturas (IDEAM 1:100.000 frente a ESA 10 m), la <b>pérdida de bosque</b> '
+        '(Hansen) y el cambio de coberturas (Esri 10 m), la <b>fauna</b> de GBIF con su probabilidad en la '
+        'cobertura a compensar, <b>adicionalidad</b>, <b>alertas</b>, <b>amenaza y vedas</b> y <b>especies para '
+        'siembra</b>. Los resultados se abren en una pestaña nueva, con un ZIP con el Excel (y texto sugerido), '
+        'el Word, el KMZ y las planchas en JPG con el formato oficial.</div>'
     )
 
 

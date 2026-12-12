@@ -255,3 +255,44 @@ def test_origen_nativa_trasplantada_y_exotica():
     # trasplantada en el departamento del proyecto → cuenta como exótica allí
     e = pd.DataFrame({"Exótica o invasora": ["Nativa; trasplantada en Córdoba, Meta"]})
     assert fs.es_exotica(fs.ajustar_a_departamento(e, "CÓRDOBA")["Exótica o invasora"].iloc[0])
+
+
+def test_cruce_ideam_esa_y_homologacion():
+    matriz, resumen = aee.armar_cruce([("Pastos limpios", 30, 800.0), ("Pastos limpios", 10, 200.0),
+                                       ("Bosque denso", 10, 300.0), ("Bosque denso", 30, 100.0)])
+    r = resumen.set_index("Tipo de cobertura IDEAM")
+    assert r.loc["Pastos limpios", "% que concuerda"] == 80.0
+    assert r.loc["Bosque", "Difiere (ha)"] == 100.0
+    assert set(matriz["Cobertura IDEAM (CLC)"]) == {"Pastos limpios", "Bosque denso"}
+    h = aee.tabla_homologacion()
+    assert "Pastizal / pastos" in h.set_index("Tipo de cobertura IDEAM (CLC)").loc["Pastos limpios"].iloc[0]
+
+
+def test_plancha_oficial_y_texto_sugerido():
+    res, F = _fauna(_res())
+    res["cruce"] = {"Rango 1": aee.armar_cruce([("Pastos limpios", 30, 50.0), ("Pastos limpios", 10, 5.0)])}
+    res["coberturas_proyecto_geom"] = {"Pastos limpios": res["geom"]}
+    info = {"proyecto": "Prueba", "tecnico": "Técnico", "tarjeta": "123", "logo": None, "fecha": None}
+    mapas = sal.todos_los_mapas(res, F, ["Pastos limpios"], fondo=False, info=info)
+    assert {"proyecto", "general", "coberturas Rango 1", "fauna"} <= set(mapas)
+    assert all(sal.extension(v) == "jpg" for v in mapas.values())
+    t = sal.texto_sugerido(res, ["Pastos limpios"], F, {"Rango 1": 3.2})
+    assert "IDEAM frente a 10 m · Rango 1" in set(t["Sección"])
+    xl = pd.ExcelFile(io.BytesIO(sal.excel(res, ["Pastos limpios"], F)))
+    assert {"Texto sugerido", "IDEAM vs ESA Rango 1", "Homologación IDEAM-ESA"} <= set(xl.sheet_names)
+    zp = zipfile.ZipFile(io.BytesIO(sal.zip_todo(res, ["Pastos limpios"], F, mapas, base="AEE_Prueba")))
+    assert "mapas/proyecto.jpg" in zp.namelist() and "AEE_Prueba.xlsx" in zp.namelist()
+
+
+def test_geometrias_coberturas_kmz_y_corridas():
+    from core import inputs, corridas
+    kml = b"""<?xml version="1.0"?><kml xmlns="http://www.opengis.net/kml/2.2"><Document>
+    <Folder><name>Coberturas vegetales</name><Placemark><name>1.1 Pastos limpios</name><Polygon><outerBoundaryIs>
+    <LinearRing><coordinates>-75.46,9.04 -75.45,9.04 -75.45,9.05 -75.46,9.04</coordinates></LinearRing>
+    </outerBoundaryIs></Polygon></Placemark></Folder></Document></kml>"""
+    g = inputs.geometrias_coberturas_kmz(kml, "p.kml")
+    assert list(g) == ["Pastos limpios"] and g["Pastos limpios"].area > 0
+    cid = corridas.guardar({"kmz": ("p.kml", kml)})
+    a = corridas.Archivo(*corridas.cargar(cid)["kmz"])
+    assert a.name == "p.kml" and a.getvalue() == kml
+    assert corridas.cargar("../../etc") is None
