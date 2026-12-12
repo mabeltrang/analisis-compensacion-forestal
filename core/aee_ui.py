@@ -40,18 +40,17 @@ def opciones(key):
             int(st.session_state[f"{key}_anio"]) or None)
 
 
-def _editar_opciones(key):
+def campos_opciones(key):
+    """Rangos, grupos y año del AEE y la fauna (van en las opciones avanzadas del formulario)."""
     opciones(key)
-    with st.expander("⚙️ Rangos, grupos y años del análisis", expanded=False):
-        c1, c2, c3 = st.columns([2, 2, 1])
-        c1.multiselect(
-            "Rangos", list(aee.RANGOS), key=f"{key}_rangos",
-            format_func=lambda r: f"{r} · {aee.RANGOS[r]['nombre']} (+{aee.RANGOS[r]['incremento']})",
-            help="Por defecto Rangos 1 y 2. El Rango 3 (zona hidrográfica) es grande y tarda más.")
-        c2.multiselect("Grupos de fauna", list(fs.GRUPOS), key=f"{key}_grupos")
-        c3.number_input("Registros desde (0 = todos)", 0, 2100, key=f"{key}_anio")
-        st.caption("Al cambiar estas opciones el cálculo vuelve a correr en segundo plano.")
-    _cargar_uicn(key)
+    c1, c2, c3 = st.columns([2, 2, 1])
+    c1.multiselect(
+        "Rangos del AEE", list(aee.RANGOS), key=f"{key}_rangos",
+        format_func=lambda r: f"{r} (+{aee.RANGOS[r]['incremento']})",
+        help="Por defecto Rangos 1 y 2. " + " · ".join(f"{r}: {v['nombre']}" for r, v in aee.RANGOS.items())
+             + ". El Rango 3 (zona hidrográfica) es grande y tarda más.")
+    c2.multiselect("Grupos de fauna", list(fs.GRUPOS), key=f"{key}_grupos")
+    c3.number_input("Desde el año (0 = todos)", 0, 2100, key=f"{key}_anio")
 
 
 # ── UICN opcional: solo en memoria de la sesión ─────────────────────────────
@@ -196,7 +195,8 @@ def _color_prob(v):
 
 def render(key, atc_por_rango=None, prefijo_archivo=None):
     """Muestra el estado del cálculo y, al terminar, todos los resultados y descargas."""
-    _editar_opciones(key)
+    opciones(key)
+    _cargar_uicn(key)
     cl, t = trabajo(key)
     if not t:
         st.info("Carga el KMZ del proyecto para calcular el AEE y la fauna.")

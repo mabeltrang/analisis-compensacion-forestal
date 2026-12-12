@@ -244,7 +244,8 @@ def build_excel(datos):
     municipio = p.get("municipio", "n/d")
 
     # ── 1. Resumen ───────────────────────────────────────────────────────────
-    h = Hoja(wb, "Resumen", f"Plan de compensación biótica — {municipio}", sub, [42, 48, 14, 14, 14, 14])
+    h = Hoja(wb, "Resumen", f"Plan de compensación biótica — {p.get('nombre') or municipio}", sub,
+             [42, 48, 14, 14, 14, 14])
     resumen = h
 
     # ── 2. Coberturas y FCAFU (Tablas 4 y 10) ────────────────────────────────
@@ -536,6 +537,7 @@ def build_excel(datos):
         "Tabla 3. Información del titular y del proyecto",
         ["Campo", "Valor"],
         [["Titular de la solicitud", "Unergy Energía Digital S.A.S. E.S.P."],
+         ["Proyecto", p.get("nombre") or "n/d"],
          ["Autoridad ambiental competente", p.get("car") or "n/d"],
          ["Municipio", municipio],
          ["Departamento", p.get("departamento", "n/d")],

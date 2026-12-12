@@ -29,6 +29,7 @@ ZONA_ANALISIS_DEFECTO = "Rango 2"
 def calcular(geom, ctx=None, rangos=RANGOS_DEFECTO, zona_analisis=ZONA_ANALISIS_DEFECTO,
              grupos=None, anio=None, coberturas_proyecto=(), avance=lambda t, p: None):
     grupos = list(grupos or fs.GRUPOS)
+    geom = aee.solo_2d(geom)
     avisos = []
     avance("Ubicando el proyecto: municipio, subzona, zona hidrográfica y bioma", 0.01)
     ubic = aee.ubicar(geom, ctx)

@@ -1,8 +1,12 @@
 [theme]
-primaryColor = "#7B4CC9"
+# Paleta de la plataforma Unergy (zinc + negro)
+primaryColor = "#18181B"
 backgroundColor = "#FFFFFF"
-secondaryBackgroundColor = "#F3EEFB"
-textColor = "#1A1A2E"
+secondaryBackgroundColor = "#F4F4F5"
+textColor = "#09090B"
+borderColor = "#E4E4E7"
+baseRadius = "8px"
+font = "Inter:https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
 
 [server]
 # KMZ de subzonas o inventarios grandes
@@ -10,3 +14,6 @@ maxUploadSize = 200
 
 [browser]
 gatherUsageStats = false
+
+[client]
+toolbarMode = "minimal"

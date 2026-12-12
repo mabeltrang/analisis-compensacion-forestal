@@ -12,7 +12,7 @@ Cambios v7:
 
 import streamlit as st
 import pandas as pd
-import os, tempfile, io
+import os, re, tempfile, io
 from openpyxl.styles import Font, Alignment, PatternFill
 from openpyxl.utils import get_column_letter
 
@@ -28,6 +28,7 @@ from config.generos_alta_amenaza import es_genero_alta_amenaza
 from config.zonas_vida import detectar_zona_vida, ZONAS_VIDA
 from core import alertas_ui
 from core.siembra import leer_especies_inventario, armar_lista_siembra
+from core import aee_ui, estilo_unergy
 
 # ══════════════════════════════════════════════════════════════════════════════
 # CONFIG Y ESTILOS
@@ -422,17 +423,13 @@ st.markdown(f"""
 </style>
 """, unsafe_allow_html=True)
 
-# ── Header corporativo ────────────────────────────────────────────────────────
-st.markdown(f"""
-<div class="unergy-header">
-  <div class="unergy-logo">🌿</div>
-  <div>
-    <h1>Planes de Compensación Biótica</h1>
-    <p>Unergy Energía Digital S.A.S. E.S.P. &nbsp;·&nbsp;
-       Manual 2026 (Res. 0305/2026 MADS) &nbsp;·&nbsp; v7</p>
-  </div>
-</div>
-""", unsafe_allow_html=True)
+# ── Aspecto de herramienta de la plataforma Unergy ────────────────────────────
+st.markdown(estilo_unergy.CSS, unsafe_allow_html=True)
+st.markdown(estilo_unergy.encabezado(
+    seccion="Forestal", herramienta="Compensación", volver="Forestal tools",
+    titulo="Compensación biótica",
+    descripcion="Plan de compensación por pérdida de biodiversidad con la autoridad ambiental del proyecto",
+    nota="Manual 2026 · Res. 0305/2026 MADS"), unsafe_allow_html=True)
 
 
 def _metric_card(label, value, sub=""):
@@ -480,51 +477,32 @@ def _badge(cat):
 
 
 # ══════════════════════════════════════════════════════════════════════════════
-with st.sidebar:
-    st.markdown("### ⚙️ Configuración")
-    st.markdown("---")
+with st.form("herramienta", border=True):
+    nombre_proyecto = st.text_input("Proyecto :red[*]", key="f_proyecto")
+    impacto_file = st.file_uploader("KMZ del proyecto :red[*]", type=["kmz", "kml"], key="f_kmz")
+    st.caption("Carpetas «Proyecto» (polígono de impacto) y «Coberturas vegetales» (una por tipo de cobertura).")
+    excel_file = st.file_uploader("Inventario forestal :red[*]", type=["xlsx", "xls"], key="f_inventario")
+    st.caption("Columnas: Nombre científico, DAP a (m), Cobertura y AB t (m2) (opcional).")
+    with st.expander("Opciones avanzadas"):
+        _c1, _c2 = st.columns(2)
+        dap_min = _c1.number_input(
+            "DAP mínimo (cm)", min_value=1.0, max_value=30.0,
+            value=float(settings.DAP_MIN_DEFAULT), step=0.5, help="CAP ≥ 31 cm → DAP ≈ 9.87 cm")
+        from config.vedas import VEDAS_REGIONALES as _VEDAS_REGIONALES_FORM
+        car_proyecto = _c2.selectbox(
+            "Autoridad ambiental (CAR)", options=[""] + sorted(_VEDAS_REGIONALES_FORM.keys()),
+            format_func=lambda c: c or "Automática (por municipio)",
+            help="Vacía = se detecta sola por el municipio del polígono de impacto.")
+        aee_ui.campos_opciones("aee")
+    _ejecutar = st.form_submit_button("Ejecutar", icon=":material/send:", type="primary")
 
-    impacto_file = st.file_uploader(
-        "KMZ del Proyecto",
-        type=["kmz","kml"],
-        help="Debe contener folders: Proyecto / Coberturas vegetales"
-    )
-    excel_file = st.file_uploader(
-        "Inventario Forestal (Excel)",
-        type=["xlsx","xls"],
-    )
-
-    st.markdown("---")
-    dap_min = st.number_input(
-        "DAP mínimo (cm)",
-        min_value=1.0, max_value=30.0,
-        value=float(settings.DAP_MIN_DEFAULT), step=0.5,
-        help="CAP ≥ 31 cm → DAP ≈ 9.87 cm"
-    )
-    from config.vedas import VEDAS_REGIONALES as _VEDAS_REGIONALES_SIDEBAR
-    car_proyecto = st.selectbox(
-        "CAR competente",
-        options=[""] + sorted(_VEDAS_REGIONALES_SIDEBAR.keys()),
-        help="Opcional: si la dejas vacía, se detecta automáticamente por "
-             "municipio/departamento del polígono de impacto al procesar. "
-             "Selecciónala aquí solo para forzar una CAR distinta a la "
-             "detección automática. Lista completa de las 31 CAR de "
-             "Colombia — ver pestaña 'Consulta y Vedas' para el detalle "
-             "de cada una.",
-    )
-
-    st.markdown("---")
-    st.markdown("""
-**Estructura KMZ:**
-- 📁 Proyecto → polígono impacto
-- 📁 Coberturas vegetales → por tipo
-
-**Columnas Excel:**
-- Nombre científico
-- DAP a (m)
-- Cobertura
-- AB t (m2) *(opcional)*
-    """)
+if _ejecutar:
+    _faltan = [n for n, v in (("Proyecto", nombre_proyecto.strip()), ("KMZ del proyecto", impacto_file),
+                              ("Inventario forestal", excel_file)) if not v]
+    st.session_state["ejecutado"] = not _faltan
+    if _faltan:
+        st.error("Falta: " + ", ".join(_faltan) + ".")
+_slug_proyecto = re.sub(r"[^\w-]+", "_", (nombre_proyecto or "").strip()).strip("_")
 
 # ════════════════════════════════════════════════════════════════════════
 # FUNCIÓN REUTILIZABLE — CONSULTA ESTADO DE AMENAZA
@@ -1571,7 +1549,7 @@ def _render_tab_especies_zv(key_suffix="", zv_auto=None, zv_motivo="", inventari
         type=["xlsx", "xls"], key=f"zv_inventario{key_suffix}",
     )
     if inventario_barra is not None:
-        st.checkbox("Usar el inventario que ya cargué en la barra lateral",
+        st.checkbox("Usar el inventario que ya cargué",
                     key=f"zv_usar_barra{key_suffix}")
 
     c1, c2, c3, c4 = st.columns(4)
@@ -1629,34 +1607,8 @@ def _render_tab_especies_zv(key_suffix="", zv_auto=None, zv_motivo="", inventari
 # ══════════════════════════════════════════════════════════════════════════════
 # PANTALLA DE BIENVENIDA
 # ══════════════════════════════════════════════════════════════════════════════
-if not impacto_file or not excel_file:
-    _tab_welcome = st.tabs(["🔍 Consulta y Vedas", "🌿 Especies por zona de vida", "ℹ️ Cómo usar"])
-    with _tab_welcome[0]:
-        _render_tab_consulta_vedas(key_suffix="_bienvenida", todas_vedas=None, car_proyecto=car_proyecto)
-    with _tab_welcome[1]:
-        _render_tab_especies_zv(key_suffix="_bienvenida", inventario_barra=excel_file)
-    with _tab_welcome[2]:
-        st.markdown("### ¿Qué calcula esta app?")
-        col1, col2, col3 = st.columns(3)
-        with col1:
-            _metric_card("1. Sube el KMZ", "📂", "Polígono de impacto + coberturas")
-        with col2:
-            _metric_card("2. Sube el Excel", "📊", "Inventario forestal Unergy")
-        with col3:
-            _metric_card("3. Obtén resultados", "📐", "FCAFU · ATC · Adicionalidad")
-        st.markdown("---")
-        st.markdown(f"""
-    <div style="background:{PURPLE_LIGHT}; border-radius:10px; padding:20px 24px;">
-      <ul style="color:{GRAY_TEXT}; margin:0; padding-left:18px; line-height:1.8;">
-        <li><b>FCAFU</b> por cobertura — criterios A, B (máximo entre MADS/CITES/IUCN) y C del Manual 2026</li>
-        <li><b>ATC</b> por rango geográfico R1–R6</li>
-        <li><b>Tasa BAU</b> dinámica por municipio, SZH y ZH (Hansen GFC)</li>
-        <li><b>Adicionalidad</b> a 3, 5, 10 y 15 años — Conservar y Restaurar</li>
-        <li><b>Consulta y Vedas</b>: amenaza (MADS/CITES/IUCN) y vedas nacional + 31 CAR, cruzadas con el inventario</li>
-        <li><b>AEE, coberturas y fauna</b> (página en la barra lateral): zonificación potencial por rango, coberturas del AEE y fauna de GBIF con probabilidad en la cobertura a compensar, sin necesidad de predio</li>
-      </ul>
-    </div>
-        """, unsafe_allow_html=True)
+if not (st.session_state.get("ejecutado") and impacto_file and excel_file):
+    st.markdown(estilo_unergy.que_calcula(), unsafe_allow_html=True)
     st.stop()
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -1726,7 +1678,6 @@ if _cob_err:
 
 # ─── AEE + coberturas + fauna: arranca ya, en segundo plano ───
 # (no bloquea: mientras corre se puede trabajar en las demás pestañas)
-from core import aee_ui
 _aee_error = None
 try:
     aee_ui.arrancar("aee", impacto_file.getvalue(), gdf_impacto.to_crs(4326).union_all(), ctx,
@@ -1750,7 +1701,7 @@ elif not car_proyecto and not _car_detectada:
     )
 elif car_proyecto and _car_detectada and car_proyecto != _car_detectada:
     st.warning(
-        f"⚠️ Seleccionaste manualmente **{car_proyecto}** en la barra lateral, "
+        f"⚠️ Elegiste **{car_proyecto}** en Opciones avanzadas, "
         f"pero la detección automática por municipio/departamento sugiere "
         f"**{_car_detectada}** ({ctx.get('car_mensaje', '')}). Verifica cuál "
         f"es la CAR competente antes de continuar — se usará la que "
@@ -1823,12 +1774,28 @@ TASA_POR_NIVEL = {
 # ── Selector de ecosistema para la curva de RESTAURAR ─────────────────────
 from config.ecosistemas_k import detectar_ecosistema_por_bioma
 
+# ══════════════════════════════════════════════════════════════════════════════
+# RESULTADOS: todo en una sola página, en el orden del plan
+# ══════════════════════════════════════════════════════════════════════════════
+# Cada sección es un contenedor creado aquí en orden visual; el código de cada
+# una se escribe más abajo (en otro orden) y aparece en su lugar.
+_SECCIONES = [
+    ("contexto", "Contexto"), ("fcafu", "FCAFU"), ("atc", "ATC"), ("aee", "AEE y fauna"),
+    ("adicionalidad", "Adicionalidad"), ("alertas", "Alertas"), ("vedas", "Amenaza y vedas"),
+    ("especies", "Especies para siembra"), ("descargas", "Descargas"),
+]
+st.markdown(estilo_unergy.indice(nombre_proyecto, _SECCIONES), unsafe_allow_html=True)
+tab1, tab2, tab3, tab9, tab4, tab8, tab6, tab7, tab5 = [st.container() for _ in _SECCIONES]
+for (_id, _), _cont in zip(_SECCIONES, (tab1, tab2, tab3, tab9, tab4, tab8, tab6, tab7, tab5)):
+    _cont.markdown(f'<div id="{_id}" class="ancla"></div>', unsafe_allow_html=True)
+with tab4:
+    _section("Adicionalidad", "🌱")
+
 _bioma_ctx = ctx.get('bioma_principal', 'Desconocido')
 _eco_auto = detectar_ecosistema_por_bioma(_bioma_ctx)
 
-with st.sidebar:
-    st.markdown("---")
-    st.caption("🌱 Ecosistema para curva de restauración")
+with tab4:
+    st.caption("Ecosistema para la curva de restauración")
 
     if _eco_auto:
         st.success(
@@ -1882,24 +1849,6 @@ _zv_auto, _zv_motivo = detectar_zona_vida(_bioma_ctx, _elev_ctx)
 # el de Tab 7 en este archivo; Streamlit ya deja el valor actualizado
 # en session_state antes de rehacer el script, así que esto no se
 # desfasa un run de retraso.
-
-# ══════════════════════════════════════════════════════════════════════════════
-# TABS PRINCIPALES
-# ══════════════════════════════════════════════════════════════════════════════
-# Orden del flujo: datos → cálculo → apoyo → exportar al final.
-# (El código de cada pestaña sigue en el mismo orden del archivo; solo cambia
-# el orden visual, así que la nota de session_state de Exportar sigue valiendo.)
-tab1, tab2, tab3, tab9, tab4, tab8, tab6, tab7, tab5 = st.tabs([
-    "📍 Contexto",
-    "🌳 FCAFU",
-    "📐 ATC",
-    "🦜 AEE y fauna",
-    "🌱 Adicionalidad",
-    "🛰️ Alertas recientes",
-    "🔍 Consulta y Vedas",
-    "🌿 Especies por zona de vida",
-    "📥 Exportar",
-])
 
 
 # ════════════════════════════════════════════════════════════════════════
@@ -2249,8 +2198,7 @@ with tab9:
     if _aee_error:
         st.error(f"No se pudo iniciar el cálculo del AEE: {_aee_error}")
     else:
-        aee_ui.render("aee", atc_por_rango=_atc_por_rango,
-                      prefijo_archivo=f"AEE_fauna_{ctx.get('municipio', 'proyecto').replace(' ', '_')}")
+        aee_ui.render("aee", atc_por_rango=_atc_por_rango, prefijo_archivo=f"AEE_fauna_{_slug_proyecto}")
 
 
 # ════════════════════════════════════════════════════════════════════════
@@ -2532,6 +2480,7 @@ with tab5:
         import math as _m
         return {
             "proyecto": {
+                "nombre": nombre_proyecto.strip(),
                 "municipio": ctx.get("municipio", "n/d"), "departamento": ctx.get("departamento", "n/d"),
                 "car": car_proyecto, "bioma": ctx.get("bioma_principal", "n/d"),
                 "zh": ctx.get("zh", "n/d"), "szh": ctx.get("szh", "n/d"),
@@ -2563,11 +2512,11 @@ with tab5:
         }
 
     if atc_resultados and fcafu_por_cobertura:
-        nombre_mun = ctx.get("municipio", "proyecto").replace(" ", "_")
+        nombre_mun = _slug_proyecto or ctx.get("municipio", "proyecto").replace(" ", "_")
         _key_ini = f"iniciativas_{ctx.get('municipio','')}_{ctx.get('szh','')}"
         if _key_ini not in st.session_state:
             st.warning("No se pudieron obtener las iniciativas de conservación desde GEE, así que el Excel "
-                       "saldrá sin ellas. Usa «Reintentar consulta» en la pestaña Contexto y vuelve a descargar.")
+                       "saldrá sin ellas. Usa «Reintentar consulta» en la sección Contexto y vuelve a descargar.")
         _excel_plan = _build_excel_informe(_datos_excel())
         _salidas_aee, _trabajo_aee = aee_ui.zip_listo("aee", _atc_por_rango)
         if _salidas_aee:
@@ -2600,7 +2549,7 @@ with tab5:
     _section("Mapas y Análisis Espacial", "🗺️")
     st.info(
         "Los mapas y el KMZ del AEE por rango (municipio, subzona y zona hidrográfica cortados con el bioma), "
-        "con coberturas y registros de fauna, están en la pestaña **🦜 AEE y fauna** y dentro del ZIP de arriba."
+        "con coberturas y registros de fauna, están en la sección **AEE y fauna** (más arriba) y dentro del ZIP."
     )
 
     _section("Referencias", "📚")

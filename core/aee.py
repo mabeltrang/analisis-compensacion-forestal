@@ -164,6 +164,37 @@ def _ee():
     return ee
 
 
+def solo_2d(geom):
+    """Quita la coordenada Z (los KML y el archivo de municipios la traen) y deja solo polígonos."""
+    import shapely
+    from shapely.geometry import MultiPolygon
+    if geom is None or geom.is_empty:
+        return geom
+    g = shapely.force_2d(geom)
+    if g.geom_type == "GeometryCollection":
+        partes = [p for p in getattr(g, "geoms", []) if p.geom_type in ("Polygon", "MultiPolygon") and not p.is_empty]
+        g = unary_union(partes) if partes else g
+    if not g.is_valid:
+        g = g.buffer(0)
+    if g.geom_type == "MultiPolygon":
+        g = MultiPolygon([p for p in g.geoms if not p.is_empty and p.area > 0])
+    return g
+
+
+def geom_ee(ee, geom, tol_grados=0.0):
+    """
+    Geometría shapely → ee.Geometry, a prueba de lo que Earth Engine rechaza:
+    coordenadas con Z, colecciones mixtas y partes vacías tras simplificar.
+    """
+    g = solo_2d(geom)
+    if tol_grados:
+        g = solo_2d(g.simplify(tol_grados, preserve_topology=True))
+    if g is None or g.is_empty:
+        raise ValueError("La geometría quedó vacía al prepararla para Earth Engine.")
+    import json
+    return ee.Geometry(json.loads(json.dumps(mapping(g))))
+
+
 def _gdf_ee(ee, fc, tol_m=None):
     """FeatureCollection de Earth Engine → GeoDataFrame (pagina sola)."""
     if tol_m:
@@ -190,7 +221,7 @@ def _municipio_local(geom):
     cand["_a"] = cand.to_crs(CRS_AREA).intersection(
         gpd.GeoSeries([geom], crs=4326).to_crs(CRS_AREA).iloc[0]).area
     fila = cand.sort_values("_a", ascending=False).iloc[0]
-    return fila["municipio"], fila["departamento"], _valida(fila.geometry)
+    return fila["municipio"], fila["departamento"], solo_2d(_valida(fila.geometry))
 
 
 def ubicar(geom_proyecto, ctx=None):
@@ -203,7 +234,8 @@ def ubicar(geom_proyecto, ctx=None):
     ee = _ee()
     ctx = ctx or {}
     municipio, depto, geom_mun = _municipio_local(geom_proyecto)
-    area = ee.Geometry(mapping(geom_proyecto))
+    geom_proyecto = solo_2d(geom_proyecto)
+    area = geom_ee(ee, geom_proyecto)
     zh_fc = ee.FeatureCollection(settings.GEE_ASSETS["zh"])
     eco_fc = ee.FeatureCollection(settings.GEE_ASSETS["ecosistemas"])
 
@@ -232,8 +264,8 @@ def ubicar(geom_proyecto, ctx=None):
     # La ZH completa (todas sus subzonas), ya simplificada
     zh_todo = _gdf_ee(ee, zh_fc.filter(ee.Filter.eq("nom_zh", zh)).select(["nom_zh", "nom_szh"]),
                       TOLERANCIA_M["Rango 3"])
-    geom_szh = _valida(unary_union(zh_todo.loc[zh_todo["nom_szh"] == szh].geometry))
-    geom_zh = _valida(unary_union(zh_todo.geometry))
+    geom_szh = solo_2d(_valida(unary_union(zh_todo.loc[zh_todo["nom_szh"] == szh].geometry)))
+    geom_zh = solo_2d(_valida(unary_union(zh_todo.geometry)))
     if geom_szh is None or geom_szh.is_empty:
         raise RuntimeError(f"No se pudo traer la geometría de la subzona {szh}.")
     return {
@@ -259,7 +291,7 @@ def zona_aee(ubic, rango):
     ee = _ee()
     nombre_unidad, geom_unidad = unidad(ubic, rango)
     tol = TOLERANCIA_M[rango]
-    unidad_ee = ee.Geometry(mapping(geom_unidad.simplify(tol / 111_000)))
+    unidad_ee = geom_ee(ee, geom_unidad, tol / 111_000)
     filtro = (ee.Filter.neq if RANGOS[rango]["otro_bioma"] else ee.Filter.eq)("BIOMA_IAvH", ubic["bioma"])
     fc = (ee.FeatureCollection(settings.GEE_ASSETS["ecosistemas"])
           .filterBounds(unidad_ee).filter(filtro)
@@ -364,7 +396,7 @@ def _wc(ee):
 
 def _areas_10m(ee, geom, escala):
     img = ee.Image.pixelArea().divide(10000).addBands(_wc(ee))
-    r = img.reduceRegion(ee.Reducer.sum().group(1, "clase"), ee.Geometry(mapping(geom)), escala,
+    r = img.reduceRegion(ee.Reducer.sum().group(1, "clase"), geom_ee(ee, geom), escala,
                          maxPixels=1e11, tileScale=4).getInfo()
     return {int(g["clase"]): g["sum"] for g in r.get("groups", [])}
 
@@ -423,7 +455,7 @@ def miniatura_10m(geom, ancho=2048):
     clases = sorted(CLASES_10M)
     img = (_wc(ee).remap(clases, list(range(len(clases))))
            .visualize(min=0, max=len(clases) - 1, palette=[CLASES_10M[c][1] for c in clases])
-           .clip(ee.Geometry(mapping(geom.simplify((x1 - x0) / ancho)))))
+           .clip(geom_ee(ee, geom, (x1 - x0) / ancho)))
     url = img.getThumbURL({"region": ee.Geometry.Rectangle([x0, y0, x1, y1], None, False),
                            "dimensions": ancho, "format": "png", "crs": "EPSG:4326"})
     r = requests.get(url, timeout=180)

@@ -5,20 +5,23 @@ Aplicación en Streamlit para preparar los Planes de Compensación del Component
 
 ## Qué hace
 
-| Página | Para qué sirve | Qué necesita |
-|---|---|---|
-| **Compensación** (`app.py`) | FCAFU por cobertura, área a compensar (ATC) por rango R1–R6, tasa BAU (Hansen), adicionalidad, alertas MapBiomas, iniciativas de conservación, vedas y especies por zona de vida. **Pestaña 🦜 AEE y fauna**: zonificación del AEE, coberturas y fauna potencial, calculadas solas en segundo plano al cargar el KMZ. Exporta un **ZIP con todo** (Excel del plan, Excel y Word del AEE y la fauna, KMZ, mapas y CSV). | KMZ del proyecto + inventario forestal |
-| **Fauna secundaria** | Fauna de GBIF del área de influencia y del Bioma × subzona, con fichas UICN opcionales. | KMZ del área de influencia |
-| **AEE, coberturas y fauna** | El mismo proceso de la pestaña 🦜, sin inventario forestal (útil para mirar otro polígono). | Solo el KMZ del proyecto |
+Una sola herramienta, con el aspecto de las demás de la plataforma Unergy: un formulario con el **nombre del
+proyecto**, el **KMZ del proyecto** (carpetas «Proyecto» y «Coberturas vegetales») y el **inventario forestal**,
+más unas opciones avanzadas plegadas (DAP mínimo, CAR, rangos del AEE, grupos de fauna). Al pulsar **Ejecutar**
+sale todo en una sola página, en el orden del plan, con un índice arriba:
+
+Contexto → FCAFU → ATC por rango → **AEE y fauna** → Adicionalidad → Alertas → Amenaza y vedas →
+Especies para siembra → Descargas (un **ZIP con todo**: Excel del plan, Excel y Word del AEE y la fauna, KMZ,
+mapas y CSV; los archivos llevan el nombre del proyecto).
 
 ### AEE, coberturas y fauna: cómo funciona
 
-Arranca al cargar el KMZ y corre en segundo plano (`core/aee_proceso.py`); mientras tanto se puede trabajar en
-las otras pestañas. Tarda entre 3 y 8 minutos.
+Arranca al pulsar Ejecutar y corre en segundo plano (`core/aee_proceso.py`); mientras tanto se pueden revisar
+las demás secciones. Tarda entre 3 y 8 minutos.
 
 1. **Ubicación.** El municipio (archivo local `municipios_colombia.fgb`) es el **área de influencia**. La subzona,
    la zona hidrográfica y el Bioma-Unidad Biótica (`BIOMA_IAvH`, Mapa de Ecosistemas IDEAM 2017) vienen del
-   contexto de la app principal o, en la página suelta, de Earth Engine por mayor área de cruce.
+   contexto de la app o, si falta, de Earth Engine por mayor área de cruce.
 2. **AEE por rango.** Polígonos del mismo `BIOMA_IAvH` recortados a la unidad de cada rango: Rango 1 = bioma en
    el municipio (+0,0), Rango 2 = bioma en la subzona hidrográfica (+0,3), Rango 3 = bioma en la zona
    hidrográfica (+0,6). Rangos 4 y 5: otros biomas en el municipio y la subzona (+0,9). Por defecto 1 y 2.
@@ -36,8 +39,9 @@ las otras pestañas. Tarda entre 3 y 8 minutos.
    especie lleva una justificación; las especies de interés salen agrupadas en una tabla como la del informe de
    biodiversidad (Especie | Categoría UICN/MADS | Endemismo | Presencia esperada | Justificación). Cambiar la
    cobertura objetivo recalcula al instante, sin volver a consultar GBIF.
-6. **Lista Roja UICN (opcional).** En la pestaña se pueden subir los ZIP descargados de la UICN
-   («redlist_species_data_...»). Se leen solo en memoria (no se guardan ni se suben al repo, que es público, y
+6. **Lista Roja UICN.** Se leen solos los ZIP descargados de la UICN («redlist_species_data_...») de la carpeta
+   de Drive del secreto `iucn_drive_folder`, compartida como lector con la cuenta de servicio de Earth Engine
+   (si no está configurada, se pueden subir a mano en la sección AEE y fauna). Se leen solo en memoria (no se guardan ni se suben al repo, que es público, y
    los términos de la UICN prohíben redistribuirlos). Del texto de cada evaluación se derivan la tendencia
    poblacional y una señal de hábitat: «usa áreas abiertas o intervenidas» sube un nivel la afinidad con
    coberturas abiertas; «depende de bosque poco intervenido» baja la afinidad asignada por familia. También
@@ -52,13 +56,12 @@ las otras pestañas. Tarda entre 3 y 8 minutos.
 ## Estructura
 
 ```
-app.py                         Página principal (FCAFU, ATC, adicionalidad, exportar)
-pages/1_Fauna_secundaria.py    Fauna del área de influencia
-pages/2_AEE_coberturas_y_fauna.py  AEE, coberturas y fauna sin inventario
+app.py                         La herramienta: formulario y resultados en una sola página
 core/
   aee.py                       AEE por rango, coberturas 1:100.000 y 10 m (Earth Engine + shapely)
   aee_proceso.py               Proceso completo en segundo plano (AEE → 10 m → GBIF → cruce)
-  aee_ui.py                    Pantalla compartida (pestaña de app.py y página suelta)
+  aee_ui.py                    Sección AEE y fauna (progreso, mapas, tablas, descargas)
+  estilo_unergy.py             Aspecto de herramienta de la plataforma Unergy (CSS y encabezado)
   aee_fauna.py                 Registros GBIF × coberturas y probabilidad de presencia
   aee_salidas.py               KMZ, mapas, Excel, Word y ZIP del AEE y la fauna
   fauna_secundaria.py          Consultas a GBIF y categorías de amenaza
@@ -92,7 +95,7 @@ Pruebas: `pip install pytest` y `python -m pytest -q tests`. GitHub Actions las 
 
 1. *New app* → repo `analisis-compensacion-forestal`, rama `main`, archivo `app.py` (sirve la versión de Python por defecto).
 2. *Settings → Secrets*: pegar el contenido de `.streamlit/secrets.toml.example` con las credenciales reales.
-3. Cada push a `main` redespliega la app. Las páginas de `pages/` aparecen solas en la barra lateral.
+3. Cada push a `main` redespliega la app.
 
 **Docker** (Cloud Run, Azure o un servidor propio):
 
