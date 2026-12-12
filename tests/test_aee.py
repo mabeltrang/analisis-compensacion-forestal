@@ -296,3 +296,14 @@ def test_geometrias_coberturas_kmz_y_corridas():
     a = corridas.Archivo(*corridas.cargar(cid)["kmz"])
     assert a.name == "p.kml" and a.getvalue() == kml
     assert corridas.cargar("../../etc") is None
+
+
+def test_endemismo_por_registros_y_referencia():
+    from core import fauna_secundaria as f
+    assert f.endemismo_por_registros([{"name": "CO", "count": 980}, {"name": "PA", "count": 10}]).startswith(
+        "Probable endémica")
+    assert f.endemismo_por_registros([{"name": "CO", "count": 50}, {"name": "VE", "count": 40}]) == ""
+    assert f.endemismo_por_registros([{"name": "CO", "count": 5}]) == ""   # muy pocos registros
+    ref = f.referencia()
+    for sp in ("saguinus oedipus", "cebus versicolor", "mesoclemmys dahli"):
+        assert ref[sp]["endemica"] == "Sí"

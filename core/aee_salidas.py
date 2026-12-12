@@ -886,7 +886,8 @@ def texto_metodo_fauna(res, F):
         "Para cada especie se registró la categoría nacional de amenaza (Resolución 0126 de 2024 del MADS, lista "
         "oficial publicada en el SiB Colombia), la categoría global (UICN, según GBIF), el apéndice CITES, la "
         "condición migratoria, el endemismo para Colombia y el carácter exótico o invasor. El endemismo combina un "
-        "listado de referencia y las listas de distribución de GBIF para Colombia, y debe verificarse."
+        "listado de referencia, las listas de distribución de GBIF para Colombia y, para los grupos distintos de "
+        "aves, la proporción de registros de GBIF en el país (≥ 97 %, «probable endémica»), y debe verificarse."
         + (" Se incorporaron además las evaluaciones de la Lista Roja de la UICN (categoría global, tendencia "
            "poblacional y descripción del hábitat de cada especie)." if F.get("con_uicn") else ""),
         f"Como no se conoce aún el predio, la probabilidad de presencia se estimó para la cobertura que se va a "

@@ -1983,7 +1983,7 @@ cebus malitiosus,EN,,,,
 cebus nigritus,,II,,,
 cebus nigrivittatus,,II,,,
 cebus olivaceus,,II,,,
-cebus versicolor,EN,II,,,
+cebus versicolor,EN,II,,Sí,
 cebus xanthosternos,,II,,,
 cecropia peltata,,,,,Exótica
 ceiba speciosa,,,,,Exótica
@@ -3644,7 +3644,7 @@ dendrobates tinctorius,,II,,,
 dendrobates tinctorum,,II,,,
 dendrobates tricolor,,II,,,
 dendrobates trivittatus,,II,,,
-dendrobates truncatus,,II,,,
+dendrobates truncatus,,II,,Sí,
 dendrobates typographicus,,II,,,
 dendrobates typographus,,II,,,
 dendrobates uakarii,,II,,,
@@ -6506,7 +6506,7 @@ mentha ×piperita,,,,,Exótica
 mergus serrator,,,Sí,,
 meriones unguiculatus,,,,,Exótica
 mesembryanthemum cordifolium,,,,,Exótica
-mesoclemmys dahli,EN,,,,
+mesoclemmys dahli,EN,,,Sí,
 mesocricetus auratus,,,,,Exótica
 mesonauta festivus,,,,,Exótica
 mesoplodon bahamondi,,II,,,
@@ -8211,7 +8211,7 @@ podocnemis cayennensis,,II,,,
 podocnemis dumeriliana,,II,,,
 podocnemis erythrocephala,VU,II,,,
 podocnemis expansa,CR,II,,,Exótica
-podocnemis lewyana,CR,II,,,Exótica
+podocnemis lewyana,CR,II,,Sí,Exótica
 podocnemis madagascariensis,,II,,,
 podocnemis pitiu,,II,,,
 podocnemis sextuberculata,,II,,,
@@ -9393,14 +9393,14 @@ saguinus graellsi,,II,,,
 saguinus imperator,,II,,,
 saguinus inustus,,II,,,
 saguinus labiatus,,II,,,
-saguinus leucopus,VU,I,,,
+saguinus leucopus,VU,I,,Sí,
 saguinus martinsi,,I,,,
 saguinus melanoleucus,,II,,,
 saguinus midas,,II,,,
 saguinus mystax,,II,,,
 saguinus niger,,II,,,
 saguinus nigricollis,,II,,,
-saguinus oedipus,CR,I,,,
+saguinus oedipus,CR,I,,Sí,
 saguinus pileatus,,II,,,
 saguinus tamarin,,II,,,
 saguinus tripartitus,,II,,,

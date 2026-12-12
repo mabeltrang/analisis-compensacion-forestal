@@ -343,6 +343,26 @@ def ajustar_a_departamento(esp, departamento):
     return esp
 
 
+# Endemismo por distribución de registros: la lista de referencia trae las aves endémicas; para los demás
+# grupos se marca como probable endémica la especie con casi todos sus registros de GBIF en Colombia.
+UMBRAL_ENDEMICA = 0.97
+MIN_REGISTROS_ENDEMICA = 20
+
+
+def fraccion_colombia(conteos_pais):
+    """(fracción de registros en Colombia, total) a partir de la faceta «country» de GBIF."""
+    total = sum(int(c.get("count", 0)) for c in conteos_pais)
+    co = sum(int(c.get("count", 0)) for c in conteos_pais if c.get("name") == "CO")
+    return (co / total if total else 0.0), total
+
+
+def endemismo_por_registros(conteos_pais):
+    f, n = fraccion_colombia(conteos_pais)
+    if n >= MIN_REGISTROS_ENDEMICA and f >= UMBRAL_ENDEMICA:
+        return f"Probable endémica ({f:.0%} de {n} registros GBIF en Colombia; verificar)".replace("%", " %")
+    return ""
+
+
 def _ficha(clave, ref):
     """Taxonomía, nombre común y categorías de una especie. Marca lo que no se pudo consultar."""
     fallas = []
@@ -372,6 +392,10 @@ def _ficha(clave, ref):
         return next((ref[n][campo] for n in candidatos if n in ref and ref[n][campo]), "")
 
     origen = origen_colombia(intento(f"/species/{clave}/distributions", {"limit": 300}).get("results", []))
+    endemica = buscar("endemica") or ("Endémica (GBIF)" if origen["endemica"] else "")
+    if not endemica and s.get("class") != "Aves":   # las aves endémicas ya están todas en la referencia
+        j = intento("/occurrence/search", {"taxonKey": clave, "facet": "country", "facetLimit": 60, "limit": 0})
+        endemica = endemismo_por_registros(next(iter(j.get("facets") or []), {}).get("counts", []))
 
     return {
         "speciesKey": clave, "Orden": s.get("order", ""), "Familia": s.get("family", ""),
@@ -380,7 +404,7 @@ def _ficha(clave, ref):
         "IUCN": iucn or "Sin dato",
         "CITES": buscar("cites") or "No listada",
         "Migratoria": buscar("migratoria") or "No listada",
-        "Endémica": buscar("endemica") or ("Endémica (GBIF)" if origen["endemica"] else "No listada"),
+        "Endémica": endemica or "No listada",
         "Exótica o invasora": etiqueta_exotica(buscar("exotica"), origen),
         "Otros nombres": ";".join(n for n in sinonimos if n),
         "_fallas": len(fallas),

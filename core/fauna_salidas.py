@@ -107,7 +107,8 @@ def texto_metodo(areas, anio_desde, notas, coberturas=(), con_uicn=False):
         f"reportados, y se excluyeron fósiles y ejemplares vivos en cautiverio.",
         "La categoría nacional de amenaza corresponde a la Resolución 0126 de 2024; la categoría global, "
         "a la UICN según la publica GBIF. El apéndice CITES, la condición migratoria y el endemismo se "
-        "asignaron con listados de referencia; el listado de endémicas es parcial y debe verificarse.",
+        "asignaron con listados de referencia; para los grupos distintos de aves se marca además como «probable "
+        "endémica» la especie con el 97 % o más de sus registros de GBIF en Colombia. El endemismo debe verificarse.",
         "Limitaciones: los registros reflejan dónde y cuánto se ha muestreado. La ausencia de una especie "
         "no demuestra que no esté en el área, y el número de registros no mide abundancia. Estos resultados "
         "no reemplazan la información primaria, que deberá levantarse cuando se definan las áreas o predios.",
