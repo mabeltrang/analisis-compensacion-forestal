@@ -1,0 +1,298 @@
+# -*- coding: utf-8 -*-
+"""Pruebas sin red: coberturas, AEE, probabilidad y salidas."""
+import io
+import zipfile
+
+import geopandas as gpd
+import pandas as pd
+import pytest
+from lxml import etree
+from shapely.geometry import box
+
+from core import aee, aee_fauna as af, aee_salidas as sal
+
+
+@pytest.mark.parametrize("nombre,tipo", [
+    ("Pastos limpios", "Pastos limpios"),
+    ("Pastos arbolados", "Pastos arbolados o enmalezados"),
+    ("Mosaico de pastos con espacios naturales", "Mosaicos con espacios naturales"),
+    ("Mosaico de pastos y cultivos", "Cultivos y mosaicos agrícolas"),
+    ("Territorios agrícolas", "Cultivos y mosaicos agrícolas"),
+    ("Vegetación secundaria o en transición", "Vegetación secundaria y arbustales"),
+    ("Bosque de galería y ripario", "Bosque"),
+    ("Bosque inundable", "Bosque"),
+    ("Lagunas, lagos y ciénagas naturales", "Agua y humedales"),
+    ("Herbazal denso inundable", "Agua y humedales"),
+    ("Tejido urbano continuo", "Áreas artificializadas"),
+    ("Algo raro", "Otras"),
+])
+def test_tipo_cobertura(nombre, tipo):
+    assert aee.tipo_cobertura(nombre) == tipo
+
+
+def _zona():
+    unidad = box(-75.5, 9.0, -75.4, 9.1)
+    eco = gpd.GeoDataFrame({
+        "COBERTURA": ["Pastos limpios", "Bosque fragmentado", "Pastos limpios", "Vegetación secundaria o en transición"],
+        "GRADO_TRAN": ["Transformado", "Natural", "Transformado", "Natural"],
+    }, geometry=[box(-75.6, 9.0, -75.45, 9.05), box(-75.45, 9.0, -75.3, 9.05),
+                 box(-75.5, 9.05, -75.45, 9.1), box(-75.45, 9.05, -75.4, 9.1)], crs=4326)
+    return aee.armar_zona(eco, unidad, "Municipio de Prueba", "Rango 1")
+
+
+def test_armar_zona_recorta_y_suma():
+    z = _zona()
+    assert z["ha"] == pytest.approx(z["ha_unidad"], rel=1e-3)        # el bioma cubre toda la unidad
+    t = z["tabla"]
+    assert t["% del AEE"].sum() == pytest.approx(100, abs=0.1)
+    pastos = t[t["Cobertura"] == "Pastos limpios"].iloc[0]
+    assert pastos["% del AEE"] == pytest.approx(50, abs=0.5)         # dos polígonos unidos
+    assert pastos["Medida que admite"] == "Restauración activa"
+    med = aee.resumen_medidas(z)
+    assert list(med["Medida que admite"]) == ["Restauración activa", "Preservación"]
+
+
+def test_sugerir_objetivo():
+    nombres = ["Bosque abierto", "Pastos limpios", "Pastos arbolados"]
+    assert aee.sugerir_objetivo(nombres, ["pastos limpios"]) == ["Pastos limpios"]
+    assert aee.sugerir_objetivo(nombres) == ["Pastos limpios"]
+    assert aee.sugerir_objetivo(["Pastos arbolados", "Bosque"]) == ["Pastos arbolados"]
+
+
+def test_tabla_habitat_lee_comas():
+    t = af.tabla_habitat()
+    assert t[("familia", "anhimidae")][0] == "Acuático"
+    assert "ciénagas" in t[("familia", "anhimidae")][1]          # la descripción trae comas
+    assert af.habitat_de("Sturnella magna", "Icteridae", t)[0] == "Áreas abiertas"   # gana el género
+    assert af.habitat_de("Cebus versicolor", "Cebidae", t)[2] == "especie"
+    assert af.habitat_de("Xus yus", "Familiainventada", t) == (None, "", None)
+
+
+def _especies():
+    base = {"Orden": "", "Nombre común": "", "MADS 0126/2024": "No listada", "IUCN": "LC", "CITES": "No listada",
+            "Migratoria": "No listada", "Endémica": "No listada", "Exótica o invasora": "No listada",
+            "Registros AEE Rango 1": 5}
+    return pd.DataFrame([
+        {**base, "speciesKey": 1, "Grupo": "Aves", "Familia": "Icteridae", "Especie": "Sturnella magna"},
+        {**base, "speciesKey": 2, "Grupo": "Mamíferos", "Familia": "Cebidae", "Especie": "Cebus versicolor",
+         "IUCN": "EN", "MADS 0126/2024": "EN"},
+        {**base, "speciesKey": 3, "Grupo": "Aves", "Familia": "Thraupidae", "Especie": "Dacnis hartlaubi"},
+        {**base, "speciesKey": 4, "Grupo": "Aves", "Familia": "Ardeidae", "Especie": "Ardea alba"},
+        {**base, "speciesKey": 5, "Grupo": "Aves", "Familia": "Thraupidae", "Especie": "Thraupis episcopus"},
+    ])
+
+
+def _pts():
+    filas = []
+    for k, cob, n in [(4, "Pastos limpios", 1), (4, "Lagunas", 9), (5, "Pastos limpios", 4), (5, "Bosque", 2)]:
+        filas += [{"speciesKey": k, "COBERTURA": cob, "Tipo": aee.tipo_cobertura(cob)}] * n
+    return pd.DataFrame(filas)
+
+
+def test_probabilidad_reglas():
+    esp = af.probabilidad(_especies(), _pts(), ["Pastos limpios"], ["Pastos limpios"], "Pastos limpios",
+                          "Registros AEE Rango 1")
+    p = dict(zip(esp["Especie"], esp["Probabilidad en Pastos limpios"]))
+    assert p["Sturnella magna"] == "Alta"      # género de áreas abiertas
+    assert p["Cebus versicolor"] == "Baja"     # primate de bosque sin registros
+    assert p["Dacnis hartlaubi"] == "Media"    # familia generalista sin registros: no se infla a Alta
+    assert p["Ardea alba"] == "Media"          # acuática con un registro en pastos
+    assert p["Thraupis episcopus"] == "Alta"   # 4 de 6 registros en la cobertura
+    # Si la cobertura ocupa el 90 % del AEE, 4 de 6 registros (67 %) siguen siendo suficientes; con 4 de 10 no.
+    esp2 = af.probabilidad(_especies(), _pts(), ["Pastos limpios"], ["Pastos limpios"], "Pastos limpios", "x", 0.9)
+    assert dict(zip(esp2["Especie"], esp2["Probabilidad en Pastos limpios"]))["Thraupis episcopus"] == "Alta"
+    j = esp.set_index("Especie")["Justificación"]
+    assert "4 de 6 registros" in j["Thraupis episcopus"]
+    assert "1 de 10 registros de la especie en el AEE cae" in j["Ardea alba"]
+
+
+def _res():
+    z = _zona()
+    unidad = z["geom_unidad"]
+    grande = box(-75.7, 8.9, -75.2, 9.3)
+    return {
+        "geom": box(-75.46, 9.04, -75.45, 9.05),
+        "ubic": {"municipio": "Prueba", "departamento": "Córdoba", "szh": "SZH", "zh": "ZH", "bioma": "Bioma",
+                 "coberturas_proyecto": [],
+                 "unidades": {"Municipio": ("Municipio de Prueba", unidad), "Subzona": ("Subzona hidrográfica SZH", grande),
+                              "Zona": ("Zona hidrográfica ZH", grande)}},
+        "zonas": {"Rango 1": z}, "objetivos": ["Pastos limpios"],
+        "detalle_10m": {"Rango 1": {"AEE": aee.tabla_10m({30: 80.0, 10: 20.0}),
+                                    "Cobertura objetivo": aee.tabla_10m({30: 90.0, 10: 10.0})}},
+        "miniaturas": {},
+    }
+
+
+def _fauna(res):
+    pts = _pts()
+    pts = pts.assign(Especie="x", Grupo="Aves", anio=2020, gbifID=range(len(pts)), clase_10m=30,
+                     lon=-75.47, lat=9.03, incertidumbre_m=10)
+    esp = _especies()
+    from core import aee_proceso as proc
+    res = {**res, "esp_base": esp, "pts_cob": pts, "fuentes": pd.DataFrame({"Fuente": ["a"], "n": [1]}),
+           "notas": [], "grupos": ["Aves"], "anio": None, "zona_analisis": "Rango 1"}
+    return res, proc.fauna_para(res, ["Pastos limpios"])
+
+
+def test_kmz_es_kml_valido():
+    res, F = _fauna(_res())
+    datos = sal.kmz(res, ["Pastos limpios"], F)
+    with zipfile.ZipFile(io.BytesIO(datos)) as zf:
+        raiz = etree.fromstring(zf.read("doc.kml"))
+    ns = {"k": "http://www.opengis.net/kml/2.2"}
+    nombres = [n.text for n in raiz.iterfind(".//k:Folder/k:name", ns)]
+    assert "Proyecto" in nombres and "Unidades de análisis" in nombres and "Coberturas IDEAM 1:100.000" in nombres
+    assert any(n.startswith("AEE en Pastos limpios") for n in nombres)
+    assert any(n.startswith("Registros GBIF") for n in nombres)
+    assert any("(área de influencia)" in (n.text or "") for n in raiz.iterfind(".//k:Placemark/k:name", ns))
+    assert len(raiz.findall(".//k:Point", ns)) == len(F["pts_cob"]) + len(
+        F["pts_cob"][F["pts_cob"]["speciesKey"].isin(af.de_interes(F["esp"])["speciesKey"])])
+
+
+def test_registro_en_arboles_a_10m_no_cuenta_en_pastos():
+    res, _ = _fauna(_res())
+    pts = res["pts_cob"].copy()
+    pts["clase_10m"] = 10           # todos caen en árboles a 10 m
+    res2 = {**res, "pts_cob": pts}
+    from core import aee_proceso as proc
+    F = proc.fauna_para(res2, ["Pastos limpios"])
+    assert F["pts_obj"].empty
+    assert (F["esp"]["Registros en Pastos limpios"] == 0).all()
+
+
+def test_tabla_interes_agrupada_tipo_informe():
+    res, F = _fauna(_res())
+    t = sal.tabla_interes_agrupada(F)
+    assert list(t.columns) == ["Especie", "Categoría (UICN / MADS)", "Endemismo", "Presencia esperada", "Justificación"]
+    assert set(t["Presencia esperada"]) <= {"Alta", "Media", "Baja"}
+    assert t["Justificación"].str.len().min() > 40
+
+
+def test_word_excel_zip_con_y_sin_fauna():
+    res, F = _fauna(_res())
+    for fauna in (None, F):
+        mapas = sal.todos_los_mapas(res, fauna, ["Pastos limpios"], fondo=False)
+        assert "general" in mapas and "coberturas Rango 1" in mapas
+        assert sal.word(res, ["Pastos limpios"], mapas, fauna, {"Rango 1": 8.05})[:2] == b"PK"
+        assert sal.excel(res, ["Pastos limpios"], fauna)[:2] == b"PK"
+        z = sal.zip_todo(res, ["Pastos limpios"], fauna, mapas, {"Rango 1": 8.05})
+        z = sal.agregar_al_zip(z, {"plan.xlsx": b"x"})
+        nombres = zipfile.ZipFile(io.BytesIO(z)).namelist()
+        assert {"plan.xlsx", "AEE_fauna_Prueba.kmz", "AEE_fauna_Prueba.docx", "AEE_fauna_Prueba.xlsx",
+                "LEEME.txt"} <= set(nombres)
+    t = sal.tabla_rangos(res, ["Pastos limpios"], {"Rango 1": 8.05})
+    assert t["Área a compensar ATC (ha)"].iloc[0] == pytest.approx(8.05)
+    assert "área de influencia" in t["AEE"].iloc[0]
+
+
+def _zip_uicn():
+    a = pd.DataFrame({
+        "internalTaxonId": ["1", "2", "3"], "scientificName": ["Ardea alba", "Dacnis hartlaubi", "Cebus versicolor"],
+        "redlistCategory": ["Least Concern", "Vulnerable", "Endangered"],
+        "populationTrend": ["Stable", "Decreasing", "Decreasing"], "systems": ["Terrestrial", "Terrestrial", "Terrestrial"],
+        "habitat": ["It forages in pastures, rice fields and flooded savannas.",
+                    "Restricted to primary forest and does not tolerate disturbance.", ""],
+    })
+    t = pd.DataFrame({"internalTaxonId": ["1", "2", "3"], "className": ["AVES", "AVES", "MAMMALIA"]})
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("assessments.csv", a.to_csv(index=False))
+        zf.writestr("taxonomy.csv", t.to_csv(index=False))
+    return buf.getvalue()
+
+
+def test_uicn_lee_y_ajusta_probabilidad():
+    from core import uicn
+    tabla, avisos = uicn.leer([("x.zip", _zip_uicn()), ("malo.zip", b"no es zip")])
+    assert len(avisos) == 1 and len(tabla) == 3
+    assert tabla.loc["ardea alba", "Hábitat según UICN"] == uicn.ABIERTO
+    assert tabla.loc["dacnis hartlaubi", "Hábitat según UICN"] == uicn.BOSQUE
+    assert "habitat" not in " ".join(tabla.columns).lower().replace("hábitat según uicn", "")  # sin texto original
+    esp = uicn.completar(_especies().assign(IUCN=["LC", "EN", "Sin dato", "LC", "LC"]), tabla)
+    assert esp.set_index("Especie").loc["Dacnis hartlaubi", "IUCN"] == "VU"       # completa la que faltaba
+    p = af.probabilidad(esp, _pts(), ["Pastos limpios"], ["Pastos limpios"], "Pastos limpios", "x")
+    j = p.set_index("Especie")
+    assert "UICN" in j.loc["Ardea alba", "Justificación"]
+    assert j.loc["Ardea alba", "Fuente del hábitat"].endswith("UICN")
+
+
+def test_uicn_desde_drive_en_segundo_plano(monkeypatch):
+    import time
+    from core import uicn, fauna_fichas
+    pedidos = {}
+
+    def falso(carpeta, cred, excluir=None, con_nombres=False):
+        pedidos["excluir"] = excluir
+        return [("aves.zip", _zip_uicn())]
+    monkeypatch.setattr(fauna_fichas, "leer_drive", falso)
+    uicn._DRIVE.update(estado=None, inicio=0.0)
+    uicn.drive_iniciar("carpeta", {"client_email": "x"})
+    for _ in range(50):
+        if uicn.drive_estado()["estado"] != "cargando":
+            break
+        time.sleep(0.05)
+    d = uicn.drive_estado()
+    assert d["estado"] == "listo" and len(d["tabla"]) == 3 and d["id"].startswith("drive:")
+    assert "plant" in pedidos["excluir"]
+    uicn._DRIVE.update(estado=None, tabla=None, id="")
+
+
+def test_origen_nativa_trasplantada_y_exotica():
+    from core import fauna_secundaria as fs
+    co = lambda **k: {"country": "CO", **k}
+    # nativa del continente que la lista tipo GRIIS marca como exótica (introducida en San Andrés)
+    nativa = [co(establishmentMeans="NATIVE"), {"locationId": "CO:88", "establishmentMeans": "INTRODUCED"}]
+    o = fs.origen_colombia(nativa)
+    assert fs.etiqueta_exotica("Exótica", o) == "Nativa; trasplantada en San Andrés"
+    assert not fs.es_exotica("Nativa; trasplantada en San Andrés")
+    # muchas listas silvestres y ninguna como introducida → nativa
+    silvestre = [co(source=f"Aves de la reserva {i}") for i in range(12)]
+    assert not fs.es_exotica(fs.etiqueta_exotica("Exótica", fs.origen_colombia(silvestre)))
+    # introducida en el país y pocas listas → exótica; códigos de otros países no cuentan
+    exotica = [co(establishmentMeans="INTRODUCED"), {"locationId": "ISO3166-2:US-CO", "establishmentMeans": "INTRODUCED"}]
+    assert fs.es_exotica(fs.etiqueta_exotica("", fs.origen_colombia(exotica)))
+    assert fs.origen_colombia([{"locationId": "US-CO", "establishmentMeans": "INTRODUCED"}])["introducida"] == 0
+    # trasplantada en el departamento del proyecto → cuenta como exótica allí
+    e = pd.DataFrame({"Exótica o invasora": ["Nativa; trasplantada en Córdoba, Meta"]})
+    assert fs.es_exotica(fs.ajustar_a_departamento(e, "CÓRDOBA")["Exótica o invasora"].iloc[0])
+
+
+def test_cruce_ideam_esa_y_homologacion():
+    matriz, resumen = aee.armar_cruce([("Pastos limpios", 30, 800.0), ("Pastos limpios", 10, 200.0),
+                                       ("Bosque denso", 10, 300.0), ("Bosque denso", 30, 100.0)])
+    r = resumen.set_index("Tipo de cobertura IDEAM")
+    assert r.loc["Pastos limpios", "% que concuerda"] == 80.0
+    assert r.loc["Bosque", "Difiere (ha)"] == 100.0
+    assert set(matriz["Cobertura IDEAM (CLC)"]) == {"Pastos limpios", "Bosque denso"}
+    h = aee.tabla_homologacion()
+    assert "Pastizal / pastos" in h.set_index("Tipo de cobertura IDEAM (CLC)").loc["Pastos limpios"].iloc[0]
+
+
+def test_plancha_oficial_y_texto_sugerido():
+    res, F = _fauna(_res())
+    res["cruce"] = {"Rango 1": aee.armar_cruce([("Pastos limpios", 30, 50.0), ("Pastos limpios", 10, 5.0)])}
+    res["coberturas_proyecto_geom"] = {"Pastos limpios": res["geom"]}
+    info = {"proyecto": "Prueba", "tecnico": "Técnico", "tarjeta": "123", "logo": None, "fecha": None}
+    mapas = sal.todos_los_mapas(res, F, ["Pastos limpios"], fondo=False, info=info)
+    assert {"proyecto", "general", "coberturas Rango 1", "fauna"} <= set(mapas)
+    assert all(sal.extension(v) == "jpg" for v in mapas.values())
+    t = sal.texto_sugerido(res, ["Pastos limpios"], F, {"Rango 1": 3.2})
+    assert "IDEAM frente a 10 m · Rango 1" in set(t["Sección"])
+    xl = pd.ExcelFile(io.BytesIO(sal.excel(res, ["Pastos limpios"], F)))
+    assert {"Texto sugerido", "IDEAM vs ESA Rango 1", "Homologación IDEAM-ESA"} <= set(xl.sheet_names)
+    zp = zipfile.ZipFile(io.BytesIO(sal.zip_todo(res, ["Pastos limpios"], F, mapas, base="AEE_Prueba")))
+    assert "mapas/proyecto.jpg" in zp.namelist() and "AEE_Prueba.xlsx" in zp.namelist()
+
+
+def test_geometrias_coberturas_kmz_y_corridas():
+    from core import inputs, corridas
+    kml = b"""<?xml version="1.0"?><kml xmlns="http://www.opengis.net/kml/2.2"><Document>
+    <Folder><name>Coberturas vegetales</name><Placemark><name>1.1 Pastos limpios</name><Polygon><outerBoundaryIs>
+    <LinearRing><coordinates>-75.46,9.04 -75.45,9.04 -75.45,9.05 -75.46,9.04</coordinates></LinearRing>
+    </outerBoundaryIs></Polygon></Placemark></Folder></Document></kml>"""
+    g = inputs.geometrias_coberturas_kmz(kml, "p.kml")
+    assert list(g) == ["Pastos limpios"] and g["Pastos limpios"].area > 0
+    cid = corridas.guardar({"kmz": ("p.kml", kml)})
+    a = corridas.Archivo(*corridas.cargar(cid)["kmz"])
+    assert a.name == "p.kml" and a.getvalue() == kml
+    assert corridas.cargar("../../etc") is None

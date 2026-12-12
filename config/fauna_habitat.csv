@@ -1,0 +1,244 @@
+nivel,nombre,habitat,descripcion
+familia,Tinamidae,Bosque,Aves terrestres de sotobosque; dependen de cobertura arbórea densa
+familia,Anhimidae,Acuático,Asociada a humedales, ciénagas y vegetación acuática
+familia,Anatidae,Acuático,Patos y pisingos de humedales, ciénagas y cuerpos de agua
+familia,Cracidae,Bosque,Pavas y paujiles asociados a coberturas boscosas
+familia,Odontophoridae,Bosque,Perdices de monte; la mayoría de sotobosque (Colinus es de áreas abiertas)
+familia,Podicipedidae,Acuático,Zambullidores de cuerpos de agua abiertos
+familia,Columbidae,Generalista,Palomas que usan áreas abiertas, bordes y árboles dispersos
+familia,Cuculidae,Áreas abiertas,Cucos y garrapateros de potreros, rastrojos y bordes
+familia,Nyctibiidae,Borde y árboles dispersos,Bienparados que usan bordes y árboles aislados como percha
+familia,Caprimulgidae,Borde y árboles dispersos,Guardacaminos de bordes, caminos y áreas abiertas con árboles
+familia,Apodidae,Generalista,Vencejos aéreos de amplio rango
+familia,Trochilidae,Borde y árboles dispersos,Colibríes que usan bordes, jardines y vegetación con flores
+familia,Opisthocomidae,Acuático,Asociada a vegetación ribereña de ciénagas y ríos
+familia,Rallidae,Acuático,Rascones y gallitos de humedales y vegetación inundable
+familia,Aramidae,Acuático,Asociada a humedales y orillas de ciénagas
+familia,Heliornithidae,Acuático,Asociada a ríos y caños con vegetación ribereña
+familia,Charadriidae,Acuático,Chorlos de orillas, playones y zonas fangosas
+familia,Recurvirostridae,Acuático,Asociada a orillas someras de humedales
+familia,Haematopodidae,Acuático,Ave costera de playas
+familia,Burhinidae,Áreas abiertas,Alcaraván de sabanas y potreros
+familia,Scolopacidae,Acuático,Aves playeras de orillas, playones y zonas inundables
+familia,Jacanidae,Acuático,Gallitos de ciénaga sobre vegetación flotante
+familia,Laridae,Acuático,Gaviotas y gaviotines de costas, ríos y ciénagas
+familia,Rynchopidae,Acuático,Rayador de playones de ríos y ciénagas
+familia,Eurypygidae,Acuático,Asociada a quebradas y orillas dentro de bosque
+familia,Phaethontidae,Acuático,Ave marina
+familia,Procellariidae,Acuático,Ave marina
+familia,Ciconiidae,Acuático,Cigüeñas de humedales y sabanas inundables
+familia,Fregatidae,Acuático,Ave marina y costera
+familia,Sulidae,Acuático,Ave marina y costera
+familia,Anhingidae,Acuático,Pato aguja de ciénagas y ríos
+familia,Phalacrocoracidae,Acuático,Cormoranes de ciénagas, ríos y costas
+familia,Pelecanidae,Acuático,Pelícanos costeros y de ciénagas
+familia,Ardeidae,Acuático,Garzas de humedales, ciénagas y orillas
+familia,Threskiornithidae,Acuático,Ibis y coquitos de humedales y potreros inundados
+familia,Cathartidae,Generalista,Gallinazos de amplio rango que sobrevuelan todo tipo de coberturas
+familia,Pandionidae,Acuático,Águila pescadora de cuerpos de agua
+familia,Accipitridae,Generalista,Rapaces diurnas; varias usan áreas abiertas y bordes
+familia,Tytonidae,Áreas abiertas,Lechuza de potreros y áreas abiertas
+familia,Strigidae,Borde y árboles dispersos,Búhos y currucutús de bordes, árboles aislados y bosques
+familia,Trogonidae,Bosque,Trogones de bosque
+familia,Momotidae,Bosque,Barranqueros de bosque y bordes sombreados
+familia,Alcedinidae,Acuático,Martín pescadores de ríos, caños y ciénagas
+familia,Galbulidae,Bosque,Jacamares de bordes y bosques
+familia,Bucconidae,Bosque,Bobos y monjitas de bosque
+familia,Capitonidae,Bosque,Torito de bosque
+familia,Ramphastidae,Bosque,Tucanes que requieren árboles grandes y bosque
+familia,Picidae,Borde y árboles dispersos,Carpinteros que usan árboles aislados, cercas vivas y bosques
+familia,Falconidae,Generalista,Halcones y caracaras; varios frecuentan potreros
+familia,Psittacidae,Borde y árboles dispersos,Loros y pericos que se alimentan en árboles dispersos y bordes
+familia,Thamnophilidae,Bosque,Hormigueros de sotobosque y bordes de bosque
+familia,Grallariidae,Bosque,Tororois de sotobosque
+familia,Conopophagidae,Bosque,Aves de sotobosque
+familia,Rhinocryptidae,Bosque,Aves de sotobosque
+familia,Formicariidae,Bosque,Aves de suelo de bosque
+familia,Furnariidae,Bosque,Horneros, trepatroncos y afines; la mayoría depende de bosque
+familia,Pipridae,Bosque,Saltarines de bosque
+familia,Cotingidae,Bosque,Cotingas de bosque
+familia,Tityridae,Bosque,Titiras y cabezones de bosque y bordes
+familia,Onychorhynchidae,Bosque,Aves de bosque
+familia,Oxyruncidae,Bosque,Ave de bosque
+familia,Platyrinchidae,Bosque,Picochatos de sotobosque
+familia,Pipritidae,Bosque,Ave de bosque
+familia,Rhynchocyclidae,Borde y árboles dispersos,Mosqueritos de bordes y vegetación secundaria
+familia,Tyrannidae,Generalista,Atrapamoscas; muchas especies de áreas abiertas y bordes
+familia,Vireonidae,Borde y árboles dispersos,Verderones de bordes y vegetación secundaria
+familia,Corvidae,Borde y árboles dispersos,Carriquíes de bordes y bosque
+familia,Hirundinidae,Áreas abiertas,Golondrinas de áreas abiertas y cuerpos de agua
+familia,Troglodytidae,Borde y árboles dispersos,Cucaracheros de matorrales y bordes
+familia,Polioptilidae,Borde y árboles dispersos,Curruquitas de bordes y matorrales
+familia,Donacobiidae,Acuático,Asociada a vegetación de ciénagas
+familia,Turdidae,Borde y árboles dispersos,Mirlas de bordes, cercas vivas y bosques
+familia,Mimidae,Áreas abiertas,Sinsontes de áreas abiertas con arbustos
+familia,Motacillidae,Áreas abiertas,Bisbitas de pastizales
+familia,Fringillidae,Borde y árboles dispersos,Eufonias y jilgueros de bordes y árboles con frutos
+familia,Passerellidae,Borde y árboles dispersos,Gorriones de matorrales y bordes
+familia,Icteridae,Generalista,Turpiales, toches y chamones; varios de áreas abiertas
+familia,Parulidae,Borde y árboles dispersos,Reinitas; muchas migratorias de bordes y árboles dispersos
+familia,Cardinalidae,Borde y árboles dispersos,Cardenales y piranga de bordes
+familia,Thraupidae,Generalista,Tangaras y semilleros; muchos de áreas abiertas y bordes
+familia,Passeridae,Áreas artificializadas,Gorrión introducido de zonas urbanas
+familia,Steatornithidae,Bosque,Guácharo de cuevas y bosques
+familia,Didelphidae,Generalista,Zarigüeyas y marmosas; toleran paisajes intervenidos
+familia,Dasypodidae,Borde y árboles dispersos,Armadillos que usan rastrojos, bordes y potreros con refugio
+familia,Chlamyphoridae,Borde y árboles dispersos,Armadillos que usan rastrojos y bordes
+familia,Myrmecophagidae,Borde y árboles dispersos,Osos hormigueros de sabanas, bordes y bosques
+familia,Cyclopedidae,Bosque,Hormiguero arborícola de bosque
+familia,Bradypodidae,Bosque,Perezosos arborícolas; dependen de dosel continuo o cercas vivas
+familia,Megalonychidae,Bosque,Perezosos arborícolas de bosque
+familia,Choloepodidae,Bosque,Perezosos arborícolas de bosque
+familia,Aotidae,Bosque,Primates nocturnos; requieren coberturas arbóreas continuas
+familia,Atelidae,Bosque,Monos aulladores y araña; requieren bosque continuo
+familia,Cebidae,Bosque,Monos capuchinos y ardilla de bosque
+familia,Callitrichidae,Bosque,Titís de bosque y bordes
+familia,Pitheciidae,Bosque,Monos de bosque
+familia,Felidae,Bosque,Felinos asociados a coberturas boscosas y vegetación densa
+familia,Canidae,Generalista,Zorros que usan áreas abiertas y bordes
+familia,Procyonidae,Borde y árboles dispersos,Mapaches, cusumbos y perros de monte de bordes y bosques
+familia,Mustelidae,Bosque,Mustélidos asociados a bosques y vegetación densa
+familia,Mephitidae,Áreas abiertas,Zorrillo de áreas abiertas y rastrojos
+familia,Cervidae,Borde y árboles dispersos,Venados de bordes, rastrojos y bosques
+familia,Tayassuidae,Bosque,Saínos de bosque
+familia,Tapiridae,Bosque,Danta de bosque
+familia,Sciuridae,Borde y árboles dispersos,Ardillas que usan árboles aislados, cercas vivas y bosques
+familia,Cricetidae,Generalista,Ratones silvestres de amplio rango
+familia,Muridae,Áreas artificializadas,Ratas y ratones introducidos asociados a asentamientos
+familia,Caviidae,Acuático,Chigüiros y curíes; el chigüiro depende de cuerpos de agua
+familia,Dasyproctidae,Bosque,Ñeques de bosque y rastrojos altos
+familia,Cuniculidae,Bosque,Guagua de bosque cerca de agua
+familia,Erethizontidae,Bosque,Puercoespines arborícolas
+familia,Echimyidae,Bosque,Ratas espinosas de bosque
+familia,Heteromyidae,Bosque,Ratones de abazones de bosque seco y húmedo
+familia,Leporidae,Áreas abiertas,Conejos de áreas abiertas, rastrojos y bordes
+familia,Phyllostomidae,Generalista,Murciélagos frugívoros y nectarívoros; varios toleran paisajes intervenidos
+familia,Molossidae,Generalista,Murciélagos insectívoros de vuelo alto
+familia,Vespertilionidae,Generalista,Murciélagos insectívoros de amplio rango
+familia,Emballonuridae,Borde y árboles dispersos,Murciélagos de bordes y cuerpos de agua
+familia,Noctilionidae,Acuático,Murciélagos pescadores de cuerpos de agua
+familia,Mormoopidae,Generalista,Murciélagos insectívoros
+familia,Natalidae,Bosque,Murciélagos de cuevas y bosque
+familia,Thyropteridae,Bosque,Murciélagos de bosque
+familia,Trichechidae,Acuático,Manatí de ríos y ciénagas
+familia,Iniidae,Acuático,Delfín de río
+familia,Bovidae,Áreas abiertas,Ganado doméstico
+familia,Equidae,Áreas abiertas,Équidos domésticos
+familia,Suidae,Áreas abiertas,Cerdos domésticos o ferales
+familia,Hippopotamidae,Acuático,Especie exótica invasora de cuerpos de agua
+familia,Testudinidae,Borde y árboles dispersos,Morrocoy de matorrales, bordes y sabanas con refugio
+familia,Podocnemididae,Acuático,Tortugas de ríos y ciénagas
+familia,Chelidae,Acuático,Tortugas de agua dulce
+familia,Kinosternidae,Acuático,Tapaculos de charcas y humedales
+familia,Emydidae,Acuático,Hicoteas de ciénagas y cuerpos de agua
+familia,Geoemydidae,Acuático,Tortugas de agua dulce y bordes húmedos
+familia,Chelydridae,Acuático,Tortuga de agua dulce
+familia,Cheloniidae,Acuático,Tortugas marinas
+familia,Dermochelyidae,Acuático,Tortuga marina
+familia,Alligatoridae,Acuático,Babillas y caimanes de cuerpos de agua
+familia,Crocodylidae,Acuático,Caimanes de ríos y ciénagas
+familia,Iguanidae,Borde y árboles dispersos,Iguanas de árboles ribereños, bordes y cercas vivas
+familia,Teiidae,Áreas abiertas,Lobos y lagartijas de áreas abiertas y bordes soleados
+familia,Sphaerodactylidae,Generalista,Gecos diurnos que toleran ambientes intervenidos
+familia,Gekkonidae,Áreas artificializadas,Gecos (varios introducidos) asociados a construcciones
+familia,Phyllodactylidae,Generalista,Gecos de bordes, troncos y construcciones
+familia,Dactyloidae,Borde y árboles dispersos,Anolis de troncos, cercas vivas y bordes
+familia,Polychrotidae,Borde y árboles dispersos,Lagartos arborícolas de bordes
+familia,Corytophanidae,Acuático,Basiliscos de orillas de quebradas y ríos
+familia,Tropiduridae,Áreas abiertas,Lagartijas de áreas abiertas y rocosas
+familia,Scincidae,Borde y árboles dispersos,Eslizones de hojarasca y bordes
+familia,Gymnophthalmidae,Bosque,Lagartijas de hojarasca de bosque
+familia,Hoplocercidae,Bosque,Lagartos de bosque
+familia,Amphisbaenidae,Generalista,Reptiles fosoriales; dependen del suelo más que de la cobertura
+familia,Boidae,Generalista,Boas de amplio rango
+familia,Colubridae,Generalista,Culebras de amplio rango
+familia,Dipsadidae,Generalista,Culebras de amplio rango; algunas asociadas a humedales
+familia,Viperidae,Generalista,Serpientes venenosas; varias toleran paisajes intervenidos
+familia,Elapidae,Generalista,Corales de hojarasca y suelo
+familia,Leptotyphlopidae,Generalista,Serpientes fosoriales
+familia,Typhlopidae,Generalista,Serpientes fosoriales
+familia,Anomalepididae,Generalista,Serpientes fosoriales poco conocidas
+familia,Loxocemidae,Generalista,Serpiente fosorial de bosque seco
+familia,Bufonidae,Generalista,Sapos; los del género Rhinella toleran potreros y asentamientos
+familia,Leptodactylidae,Áreas abiertas,Ranas de charcas temporales en potreros y áreas abiertas
+familia,Microhylidae,Áreas abiertas,Ranitas de charcas temporales en áreas abiertas
+familia,Ceratophryidae,Áreas abiertas,Ranas de charcas en sabanas
+familia,Hylidae,Generalista,Ranas arborícolas que se reproducen en charcas, jagüeyes y vegetación de borde
+familia,Phyllomedusidae,Borde y árboles dispersos,Ranas de vegetación sobre charcas
+familia,Craugastoridae,Bosque,Ranas de desarrollo directo de hojarasca de bosque
+familia,Strabomantidae,Bosque,Ranas de desarrollo directo de bosque
+familia,Eleutherodactylidae,Bosque,Ranas de desarrollo directo de bosque
+familia,Dendrobatidae,Bosque,Ranas venenosas de bosque
+familia,Aromobatidae,Bosque,Ranas de quebradas de bosque
+familia,Centrolenidae,Bosque,Ranas de cristal de quebradas en bosque
+familia,Hemiphractidae,Bosque,Ranas marsupiales de bosque
+familia,Ranidae,Acuático,Ranas de cuerpos de agua permanentes
+familia,Pipidae,Acuático,Ranas acuáticas
+familia,Plethodontidae,Bosque,Salamandras de bosque
+familia,Caeciliidae,Bosque,Cecilias fosoriales de bosque
+familia,Siphonopidae,Bosque,Cecilias fosoriales
+familia,Typhlonectidae,Acuático,Cecilias acuáticas
+genero,Crotophaga,Áreas abiertas,Garrapateros típicos de potreros con ganado
+genero,Piaya,Borde y árboles dispersos,Cuco ardilla de bordes y árboles
+genero,Vanellus,Áreas abiertas,Pellar de potreros y sabanas
+genero,Bubulcus,Áreas abiertas,Garza del ganado; se alimenta en potreros
+genero,Phimosus,Acuático,Coquito de potreros inundados y humedales
+genero,Ortalis,Borde y árboles dispersos,Guacharacas de matorrales, rastrojos y cercas vivas
+genero,Colinus,Áreas abiertas,Perdiz de potreros y rastrojos
+genero,Columbina,Áreas abiertas,Tortolitas de potreros y áreas abiertas
+genero,Zenaida,Áreas abiertas,Torcaza de áreas abiertas y cultivos
+genero,Leptotila,Borde y árboles dispersos,Caminera de bordes y rastrojos
+genero,Patagioenas,Borde y árboles dispersos,Palomas de bordes y bosques
+genero,Caracara,Áreas abiertas,Caracara de potreros
+genero,Milvago,Áreas abiertas,Pigua de potreros con ganado
+genero,Elanus,Áreas abiertas,Gavilán maromero de potreros y sabanas
+genero,Rupornis,Generalista,Gavilán caminero de bordes y potreros
+genero,Athene,Áreas abiertas,Búho de madriguera de sabanas
+genero,Brotogeris,Borde y árboles dispersos,Pericos de árboles dispersos y bordes
+genero,Eupsittula,Borde y árboles dispersos,Pericos de sabanas arboladas y bordes
+genero,Ara,Bosque,Guacamayas que requieren árboles grandes y bosque
+genero,Furnarius,Borde y árboles dispersos,Hornero de potreros arbolados y bordes
+genero,Sturnella,Áreas abiertas,Asociada a pastizales, potreros y áreas abiertas
+genero,Leistes,Áreas abiertas,Soldadito de pastizales húmedos
+genero,Molothrus,Áreas abiertas,Chamones de potreros con ganado
+genero,Machetornis,Áreas abiertas,Atrapamoscas que acompaña al ganado en potreros
+genero,Tyrannus,Áreas abiertas,Sirirís de árboles aislados en áreas abiertas
+genero,Fluvicola,Acuático,Viudita de orillas de humedales
+genero,Arundinicola,Acuático,Atrapamoscas de vegetación de ciénagas
+genero,Sporophila,Áreas abiertas,Espigueros de pastizales y rastrojos
+genero,Sicalis,Áreas abiertas,Canarios de pastizales
+genero,Volatinia,Áreas abiertas,Volatinero de pastizales
+genero,Mimus,Áreas abiertas,Sinsonte de áreas abiertas con arbustos
+genero,Myrmecophaga,Áreas abiertas,Utiliza sabanas, pastizales y mosaicos; requiere sitios de refugio
+genero,Tamandua,Borde y árboles dispersos,Oso melero de bordes, cercas vivas y bosques
+genero,Cerdocyon,Áreas abiertas,Zorro perruno de potreros y bordes
+genero,Hydrochoerus,Acuático,Asociado a cuerpos de agua, humedales y vegetación ribereña
+genero,Cavia,Áreas abiertas,Curí de pastizales
+genero,Lontra,Acuático,Nutria de ríos y ciénagas
+genero,Pteronura,Acuático,Perro de agua de ríos
+genero,Galictis,Borde y árboles dispersos,Hurón de bordes y áreas abiertas
+genero,Eira,Bosque,Taira de bosques y bordes
+genero,Notosciurus,Borde y árboles dispersos,Ardilla que usa árboles aislados, cercas vivas y vegetación riparia
+genero,Sylvilagus,Áreas abiertas,Conejos de vegetación herbácea, matorrales y bordes
+genero,Odocoileus,Borde y árboles dispersos,Venado de sabanas arboladas y bordes
+genero,Chelonoidis,Borde y árboles dispersos,Morrocoy de matorrales, sabanas y coberturas seminaturales con refugio
+genero,Rhinoclemmys,Acuático,Tortugas de bordes húmedos y cuerpos de agua
+genero,Iguana,Borde y árboles dispersos,Iguana de árboles ribereños, cercas vivas y bordes
+genero,Ameiva,Áreas abiertas,Lobo pollero de áreas abiertas y bordes soleados
+genero,Cnemidophorus,Áreas abiertas,Lagartijas de áreas abiertas y suelos arenosos
+genero,Tupinambis,Generalista,Lobo de amplio rango
+genero,Hemidactylus,Áreas artificializadas,Geco introducido de construcciones
+genero,Gonatodes,Generalista,Geco diurno de troncos y construcciones
+genero,Helicops,Acuático,Culebras de agua de humedales y caños
+genero,Hydrops,Acuático,Culebra acuática
+genero,Leptodeira,Generalista,Culebra ojo de gato cercana a charcas
+genero,Crotalus,Áreas abiertas,Cascabel de sabanas y áreas secas abiertas
+genero,Bothrops,Generalista,Mapaná; tolera rastrojos y potreros
+genero,Rhinella,Generalista,Sapos que toleran potreros, cultivos y asentamientos
+genero,Atelopus,Bosque,Ranas arlequín de quebradas de bosque
+genero,Lithobates,Acuático,Ranas de cuerpos de agua permanentes
+genero,Engystomops,Áreas abiertas,Rana túngara de charcas en potreros y bordes de caminos
+genero,Scarthyla,Acuático,Ranita de vegetación flotante en charcas y humedales
+genero,Pseudis,Acuático,Rana acuática de ciénagas
+especie,Cebus versicolor,Bosque,Primate endémico de bosques del Magdalena; requiere cobertura arbórea continua
+especie,Saguinus oedipus,Bosque,Tití cabeciblanco; requiere bosque seco y corredores arbóreos

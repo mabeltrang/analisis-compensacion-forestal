@@ -176,7 +176,8 @@ def word(esp, fuentes, areas, metodo, mapas, fichas=None):
         doc.add_paragraph("No se identificaron especies en categoría CR, EN o VU entre los registros consultados.")
     else:
         _tabla(doc, a[cols])
-    exoticas = esp[esp["Exótica o invasora"] != "No listada"]
+    from core.fauna_secundaria import es_exotica
+    exoticas = esp[esp["Exótica o invasora"].map(es_exotica)]
     if not exoticas.empty:
         doc.add_heading("Especies exóticas e invasoras", 2)
         _tabla(doc, exoticas[["Grupo", "Especie", "Exótica o invasora"]])

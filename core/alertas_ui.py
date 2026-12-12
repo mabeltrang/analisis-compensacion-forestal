@@ -71,7 +71,7 @@ def render(resultado, error=None):
         st.error(f"❌ No se pudieron consultar las alertas: {error}")
         return
     st.caption(f"MapBiomas Alerta Colombia. Consulta: {resultado['fecha']:%d/%m/%Y}. "
-               "El texto, las tablas y el detalle salen en el Excel del plan (pestaña Exportar).")
+               "El texto, las tablas y el detalle salen en el Excel del plan (sección Descargas).")
     st.markdown("**¿Qué está causando la pérdida de vegetación natural?**")
     st.dataframe(resultado["principal"], hide_index=True, use_container_width=True)
     st.markdown("**Texto para el plan**")

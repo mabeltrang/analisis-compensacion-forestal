@@ -1,4 +1,5 @@
 import geopandas as gpd
+import io
 import os
 import zipfile
 import tempfile
@@ -211,3 +212,39 @@ def check_dependencias():
     if faltantes:
         return False, f"Faltan librerías: {', '.join(faltantes)}. Agregar al requirements.txt"
     return True, "OK"
+
+
+def geometrias_coberturas_kmz(datos, nombre):
+    """
+    {cobertura: geometría (EPSG:4326)} de la carpeta «Coberturas vegetales» del KMZ,
+    para el mapa de ecosistemas del proyecto. {} si no hay carpeta o polígonos.
+    """
+    from lxml import etree
+    from shapely.geometry import Polygon
+    from shapely.ops import unary_union
+    if nombre.lower().endswith(".kmz"):
+        with zipfile.ZipFile(io.BytesIO(datos)) as z:
+            kmls = [n for n in z.namelist() if n.lower().endswith(".kml")]
+            if not kmls:
+                return {}
+            datos = z.read(kmls[0])
+    raiz = etree.fromstring(datos, etree.XMLParser(resolve_entities=False, recover=True))
+    carpeta = next((f for f in raiz.iter("{*}Folder")
+                    if (f.findtext("{*}name") or "").strip() in FOLDERS_COBERTURAS), None)
+    if carpeta is None:
+        return {}
+
+    def anillo(nodo):
+        txt = nodo.findtext(".//{*}coordinates") or ""
+        return [tuple(map(float, c.split(",")[:2])) for c in txt.split()]
+
+    partes = {}
+    for pm in carpeta.iter("{*}Placemark"):
+        nom = _limpiar_nombre_cobertura((pm.findtext("{*}name") or "").strip())
+        for p in pm.iter("{*}Polygon"):
+            ext = p.find("{*}outerBoundaryIs")
+            if ext is None or len(anillo(ext)) < 3:
+                continue
+            huecos = [anillo(h) for h in p.findall("{*}innerBoundaryIs") if len(anillo(h)) >= 3]
+            partes.setdefault(nom or "Sin nombre", []).append(Polygon(anillo(ext), huecos).buffer(0))
+    return {n: unary_union(g) for n, g in partes.items()}

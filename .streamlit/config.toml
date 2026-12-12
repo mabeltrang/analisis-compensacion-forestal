@@ -1,0 +1,19 @@
+[theme]
+# Morado de Unergy (resultados). El formulario y la herramienta de vedas pintan encima el estilo de la
+# plataforma (zinc y botón negro) desde core/estilo_unergy.py.
+primaryColor = "#7B4CC9"
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F3EEFB"
+textColor = "#1A1A2E"
+baseRadius = "8px"
+font = "Inter:https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
+
+[server]
+# KMZ de subzonas o inventarios grandes
+maxUploadSize = 200
+
+[browser]
+gatherUsageStats = false
+
+[client]
+toolbarMode = "minimal"
