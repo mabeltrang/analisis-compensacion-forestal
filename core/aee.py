@@ -450,23 +450,71 @@ def muestrear_10m(pts, lote=4000):
     return pts
 
 
+def dimensiones(bounds, ancho):
+    """(ancho, alto) en píxeles: el lado mayor mide `ancho`, como las miniaturas de Earth Engine."""
+    x0, y0, x1, y1 = bounds
+    dx, dy = x1 - x0, y1 - y0
+    if dx >= dy:
+        return ancho, max(1, round(ancho * dy / dx))
+    return max(1, round(ancho * dx / dy)), ancho
+
+
+def rgba_a_png(arr):
+    """Arreglo estructurado de computePixels (bandas R, G, B y alfa) → bytes PNG."""
+    import io
+    import numpy as np
+    from PIL import Image
+    rgba = np.stack([arr[n] for n in arr.dtype.names[:4]], axis=-1).astype("uint8")
+    buf = io.BytesIO()
+    Image.fromarray(rgba, "RGBA").save(buf, "PNG", optimize=True)
+    return buf.getvalue()
+
+
+def png_ee(ee, vis, bounds, ancho):
+    """
+    PNG transparente de una imagen ya visualizada (RGB) sobre la caja `bounds` en EPSG:4326.
+
+    Se pide con computePixels, que solo necesita el permiso de cómputo (el mismo de los cálculos
+    de área). Las miniaturas (getThumbURL) piden además «earthengine.thumbnails.create», que la
+    cuenta de servicio puede no tener; quedan como respaldo.
+    """
+    import requests
+    x0, y0, x1, y1 = bounds
+    w, h = dimensiones(bounds, ancho)
+    try:
+        alfa = vis.mask().reduce(ee.Reducer.min()).multiply(255).toUint8().rename("alfa")
+        img = vis.unmask(0).toUint8().addBands(alfa.unmask(0))
+        arr = ee.data.computePixels({
+            "expression": img, "fileFormat": "NUMPY_NDARRAY",
+            "grid": {"dimensions": {"width": w, "height": h},
+                     "affineTransform": {"scaleX": (x1 - x0) / w, "shearX": 0, "translateX": x0,
+                                         "shearY": 0, "scaleY": -(y1 - y0) / h, "translateY": y1},
+                     "crsCode": "EPSG:4326"}})
+        return rgba_a_png(arr)
+    except Exception as e1:
+        try:
+            url = vis.getThumbURL({"region": ee.Geometry.Rectangle([x0, y0, x1, y1], None, False),
+                                   "dimensions": ancho, "format": "png", "crs": "EPSG:4326"})
+            r = requests.get(url, timeout=180)
+            r.raise_for_status()
+            return r.content
+        except Exception as e2:
+            raise RuntimeError(f"Earth Engine no entregó la imagen. computePixels: {str(e1)[:200]} · "
+                               f"miniatura: {str(e2)[:200]}") from e2
+
+
 def miniatura_10m(geom, ancho=2048):
     """
     PNG transparente de WorldCover recortado a `geom` y su caja (oeste, sur, este,
     norte) en EPSG:4326, para superponer en mapas y en el KMZ.
     """
-    import requests
     ee = _ee()
     x0, y0, x1, y1 = geom.bounds
     clases = sorted(CLASES_10M)
     img = (_wc(ee).remap(clases, list(range(len(clases))))
            .visualize(min=0, max=len(clases) - 1, palette=[CLASES_10M[c][1] for c in clases])
            .clip(geom_ee(ee, geom, (x1 - x0) / ancho)))
-    url = img.getThumbURL({"region": ee.Geometry.Rectangle([x0, y0, x1, y1], None, False),
-                           "dimensions": ancho, "format": "png", "crs": "EPSG:4326"})
-    r = requests.get(url, timeout=180)
-    r.raise_for_status()
-    return r.content, (x0, y0, x1, y1)
+    return png_ee(ee, img, geom.bounds, ancho), (x0, y0, x1, y1)
 
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -581,7 +629,6 @@ def armar_cruce(largo):
 
 def miniatura_concordancia(ubic, zona, ancho=2048):
     """PNG del mapa de concordancia IDEAM vs 10 m (categorías CONCORDANCIA) y su caja en EPSG:4326."""
-    import requests
     cob = zona["coberturas"]
     if cob.empty:
         return None
@@ -593,9 +640,4 @@ def miniatura_concordancia(ubic, zona, ancho=2048):
     cat = base.where(codigo.remap(compat, [1] * len(compat), 0).eq(1), 1).updateMask(cid.mask())
     claves = sorted(CONCORDANCIA)
     vis = cat.visualize(min=1, max=len(claves), palette=[CONCORDANCIA[k][1] for k in claves])
-    x0, y0, x1, y1 = zona["geom"].bounds
-    url = vis.getThumbURL({"region": ee.Geometry.Rectangle([x0, y0, x1, y1], None, False),
-                           "dimensions": ancho, "format": "png", "crs": "EPSG:4326"})
-    r = requests.get(url, timeout=180)
-    r.raise_for_status()
-    return r.content, (x0, y0, x1, y1)
+    return png_ee(ee, vis, zona["geom"].bounds, ancho), zona["geom"].bounds

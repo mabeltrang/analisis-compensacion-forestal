@@ -324,3 +324,17 @@ def test_iniciativas_omec_sin_nombre_propio():
     omec = df[df.figura == "OMEC"].iloc[0]
     assert omec.nombre.startswith("Sin nombre en la capa") and "Humedales V3" in omec.nombre
     assert "Ayapel" in df.nombre.tolist()
+
+
+def test_png_desde_compute_pixels():
+    import io
+    import numpy as np
+    from PIL import Image
+    from core import aee
+    assert aee.dimensiones((0, 0, 2, 1), 2000) == (2000, 1000)
+    assert aee.dimensiones((0, 0, 1, 4), 2000) == (500, 2000)
+    arr = np.zeros((3, 5), dtype=[("vis-red", "u1"), ("vis-green", "u1"), ("vis-blue", "u1"), ("alfa", "u1")])
+    arr["vis-red"][0, 0], arr["alfa"][0, 0] = 200, 255
+    im = Image.open(io.BytesIO(aee.rgba_a_png(arr)))
+    assert im.size == (5, 3) and im.mode == "RGBA"
+    assert im.getpixel((0, 0)) == (200, 0, 0, 255) and im.getpixel((4, 2))[3] == 0

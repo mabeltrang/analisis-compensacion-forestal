@@ -44,14 +44,8 @@ def periodos(ultimo=None):
 
 
 def _thumb(ee, img, geom, ancho):
-    import requests
     x0, y0, x1, y1 = geom.bounds
-    url = img.clip(aee.geom_ee(ee, geom, (x1 - x0) / ancho)).getThumbURL(
-        {"region": ee.Geometry.Rectangle([x0, y0, x1, y1], None, False), "dimensions": ancho,
-         "format": "png", "crs": "EPSG:4326"})
-    r = requests.get(url, timeout=180)
-    r.raise_for_status()
-    return r.content
+    return aee.png_ee(ee, img.clip(aee.geom_ee(ee, geom, (x1 - x0) / ancho)), geom.bounds, ancho)
 
 
 def _anio_esri(ee, region, pedido):
