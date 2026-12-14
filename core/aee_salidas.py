@@ -915,7 +915,67 @@ def texto_metodo_fauna(res, F):
     ]
 
 
+def _fuentes_cobertura(res, r):
+    """
+    Qué dice cada fuente sobre la cobertura arbórea o natural del AEE de un rango. Son medidas distintas
+    (escala, fecha y definición de «bosque» o «árboles») y no deben restarse entre sí.
+    """
+    z, c = res["zonas"][r], res.get("cambio", {}).get(r) or {}
+    ha_aee = z["ha"] or 1
+    filas = []
+    pct_nat, nat = aee_cambio.natural_ideam(z)
+    filas.append(("IDEAM 1:100.000 (2017), coberturas naturales", "Polígonos de bosque, arbustal, herbazal y "
+                  "vegetación secundaria. Es la cartografía oficial.", float(nat["ha"].sum()) if not nat.empty else 0.0,
+                  pct_nat))
+    d10 = res.get("detalle_10m", {}).get(r, {}).get("AEE")
+    if d10 is not None and not d10.empty:
+        a = d10[d10["Clase (10 m)"].isin(["Árboles", "Arbustal"])]
+        filas.append(("ESA WorldCover 10 m (2021), árboles y arbustal", "Píxeles de 10 m con árboles, incluidos "
+                      "los árboles dispersos y las cercas vivas.", float(a["Área (ha)"].sum()), float(a["%"].sum())))
+    te = c.get("tabla_esri", pd.DataFrame())
+    if not te.empty:
+        a = te[te["Clase Esri 10 m"] == "Árboles"]
+        filas.append((f"Esri Land Cover 10 m ({c.get('anio_esri')}), árboles", "Solo el dosel más denso y continuo; "
+                      "deja por fuera casi todos los árboles dispersos.", float(a["Área (ha)"].sum()),
+                      float(a["%"].sum())))
+    if c.get("bosque_2000_ha"):
+        filas.append(("Hansen (30 m), bosque en el año 2000", f"Píxeles de 30 m con más del {aee_cambio.TREECOVER_UMBRAL} % de "
+                      "dosel arbóreo en 2000 (incluye cercas vivas y árboles en potreros).", c["bosque_2000_ha"],
+                      c["bosque_2000_ha"] / ha_aee * 100))
+    t = pd.DataFrame(filas, columns=["Fuente", "Qué cuenta", "Área (ha)", "% del AEE"])
+    t["Área (ha)"] = t["Área (ha)"].round(0)
+    t["% del AEE"] = t["% del AEE"].round(1)
+    return t
+
+
+def _perdida_rangos(res):
+    """Pérdida de bosque Hansen por periodo, una columna por rango, con total y tasa anual media."""
+    cols = {}
+    for r in res["zonas"]:
+        c = res.get("cambio", {}).get(r)
+        if c:
+            cols[r] = aee_cambio.tabla_periodos(c).set_index("Periodo")["Pérdida de bosque (ha)"]
+    if not cols:
+        return pd.DataFrame()
+    t = pd.DataFrame(cols)
+    t.loc["Total"] = t.sum()
+    filas = [[p, *[_fmt(v, 1) for v in t.loc[p]]] for p in t.index]
+    tasa = []
+    for r in cols:
+        c = res["cambio"][r]
+        anios = (c.get("ultimo_hansen") or 2000) - 2000
+        b = c.get("bosque_2000_ha") or 0
+        tasa.append(_fmt(t.loc["Total", r] / b / anios * 100, 3) + " %" if b and anios else "—")
+    filas.append(["Pérdida anual media (% del bosque de 2000)", *tasa])
+    return pd.DataFrame(filas, columns=["Periodo", *[f"Pérdida {r} (ha)" for r in cols]])
+
+
 def word(res, objetivos, mapas, F=None, atc_por_rango=None):
+    """
+    Word ordenado por los ítems del PCCB: ¿Dónde compensar? (bioma, zonificación por rango y caracterización
+    de fauna 11.2.x), ¿Cómo compensar? (zonificación de las acciones) y Análisis de adicionalidad (cobertura
+    natural y pérdida de bosque dentro del AEE). Lo que es detalle va a los anexos.
+    """
     doc = Document()
     sec = doc.sections[0]
     sec.orientation = WD_ORIENT.LANDSCAPE
@@ -926,6 +986,7 @@ def word(res, objetivos, mapas, F=None, atc_por_rango=None):
     u = res["ubic"]
     nom = " y ".join(objetivos) if objetivos else "la cobertura objetivo"
     n = {"tabla": 0, "figura": 0}
+    rangos = list(res["zonas"])
 
     def titulo_tabla(texto):
         n["tabla"] += 1
@@ -942,15 +1003,23 @@ def word(res, objetivos, mapas, F=None, atc_por_rango=None):
         p.add_run(f"Figura {n['figura']}. ").bold = True
         p.add_run(texto)
 
-    doc.add_heading("Zonificación potencial del AEE, coberturas y fauna potencial", 0)
-    p = doc.add_paragraph()
-    r_ = p.add_run(f"Generado con la app de Planes de Compensación Biótica de Unergy el {_fecha()}. "
-                   "Texto base para el PCCB: revisar y ajustar antes de radicar.")
-    r_.italic = True
-    r_.font.size = Pt(8)
+    def guia(texto):
+        """Nota para quien redacta: en qué ítem del plan va y qué revisar (no va en el informe)."""
+        p = doc.add_paragraph()
+        r_ = p.add_run("Para el plan: " + texto)
+        r_.italic = True
+        r_.font.size = Pt(8)
+        r_.font.color.rgb = RGBColor(0x7B, 0x4C, 0xC9)
 
-    # 1. Unidades
-    doc.add_heading("1. Bioma-Unidad Biótica y unidades de análisis", 1)
+    doc.add_heading("Zonificación potencial del AEE, fauna y cobertura: textos por ítem del PCCB", 0)
+    guia(f"generado con la app de Planes de Compensación Biótica de Unergy el {_fecha()}. Cada título corresponde "
+         "a un ítem del plan de compensación; copia el contenido en ese ítem y ajústalo. Las notas en morado "
+         "cursiva son instrucciones y no van en el informe. La numeración de tablas y figuras es solo de este "
+         "documento.")
+
+    # ══ ¿DÓNDE COMPENSAR? ═════════════════════════════════════════════════════
+    doc.add_heading("¿Dónde compensar?", 1)
+    doc.add_heading("Identificación del Bioma-IAvH y ecosistema de referencia", 2)
     cob_p = ", ".join(f"{c['COBERTURA']} ({_fmt(c['ha'], 2)} ha)" for c in u.get("coberturas_proyecto", []))
     doc.add_paragraph(
         f"El área de intervención está en el municipio de {u['municipio']} ({u['departamento']}), que se toma como "
@@ -966,99 +1035,58 @@ def word(res, objetivos, mapas, F=None, atc_por_rango=None):
         ("Cobertura que se compensa", nom),
     ], columns=["Elemento", "Valor"]), anchos=[3, 6], letra=9)
 
-    # 2. Zonificación
-    doc.add_heading("2. Zonificación potencial del AEE", 1)
+    doc.add_heading("Zonificación potencial de AEE", 2)
     doc.add_paragraph(
-        "Conforme al numeral 3 de la Parte II del Manual de Compensaciones del Componente Biótico (Res. 0305 de "
-        "2026), el AEE se identifica a partir del BIOMA-IAvH del proyecto, y su búsqueda sigue en orden jerárquico "
-        "los rangos geográficos, con un incremento del factor cuando no es posible compensar en el rango anterior. "
-        f"La figura siguiente muestra cómo se anidan: el {u['bioma']} dentro del municipio de {u['municipio']} "
-        f"(área de influencia, Rango 1), dentro de la subzona hidrográfica {u['szh']} (Rango 2) y dentro de la zona "
-        f"hidrográfica {u['zh']} (Rango 3). El contorno morado es siempre el municipio y el azul discontinuo, la "
+        f"El AEE se delimitó con el {u['bioma']} dentro de cada rango geográfico: el municipio de {u['municipio']} "
+        f"(área de influencia, Rango 1), la subzona hidrográfica {u['szh']} (Rango 2) y la zona hidrográfica "
+        f"{u['zh']} (Rango 3). En los mapas, el contorno morado es siempre el municipio y el azul discontinuo, la "
         "subzona.")
     figura("general", "Zonificación potencial del AEE por rango.")
     titulo_tabla(f"Rangos geográficos, área del AEE y área en {nom.lower()}.")
     _tabla(doc, tabla_rangos(res, objetivos, atc_por_rango))
-    for r, z in res["zonas"].items():
-        doc.add_heading(f"AEE {r}: {nombre_area(res, r)}", 2)
+    for r in rangos:
+        z = res["zonas"][r]
+        doc.add_heading(r.upper(), 3)
         obj = aee.coberturas_objetivo(z, objetivos)
         ha_obj = float(obj["ha"].sum()) if not obj.empty else 0.0
-        med = aee.resumen_medidas(z)
-        txt_med = "; ".join(f"{m['Medida que admite'].lower()} {_fmt(m['Área (ha)'])} ha ({_fmt(m['% del AEE'])} %)"
-                            for _, m in med.iterrows())
+        top = ", ".join(f"{c['Cobertura'].lower()} ({_fmt(c['% del AEE'])} %)" for _, c in z["tabla"].head(3).iterrows())
         doc.add_paragraph(
             f"El AEE del {r.lower()} ({nombre_area(res, r)}) tiene {_fmt(z['ha'])} ha, el "
-            f"{_fmt(z['ha'] / z['ha_unidad'] * 100 if z['ha_unidad'] else 0)} % de la unidad. De esa área, "
-            f"{_fmt(ha_obj)} ha ({_fmt(ha_obj / z['ha'] * 100 if z['ha'] else 0)} %) son {nom.lower()}. "
-            f"Según la cobertura, el AEE admite: {txt_med}.")
-        figura(f"coberturas {r}", f"Coberturas del AEE en el {r.lower()} (IDEAM 1:100.000).")
-        titulo_tabla(f"Coberturas del AEE en el {r.lower()} y medida que admite cada una.")
-        _tabla(doc, z["tabla"].drop(columns=["Grado de transformación"]), anchos=[2.3, 1.6, 0.8, 0.7, 1.4, 2.6])
-        d10 = res.get("detalle_10m", {}).get(r, {})
-        if "Cobertura objetivo" in d10:
-            t = d10["Cobertura objetivo"]
-            arb = float(t.loc[t["Clase (10 m)"].isin(["Árboles", "Arbustal"]), "%"].sum())
-            pas = float(t.loc[t["Clase (10 m)"] == "Pastizal / pastos", "%"].sum())
-            doc.add_paragraph(
-                "Detalle a 10 m. El mapa 1:100.000 no separa los árboles dispersos, las cercas vivas ni los "
-                f"pequeños parches de vegetación. Con ESA WorldCover (10 m), dentro de las {_fmt(ha_obj)} ha de "
-                f"{nom.lower()} del AEE hay {_fmt(pas)} % de pastizal y {_fmt(arb)} % de árboles y arbustos. "
-                + ("La mayor parte corresponde a pastos sin cobertura arbórea, aptos para restauración activa."
-                   if arb < 15 else
-                   "Una parte importante tiene árboles o arbustos: en esos sectores la siembra debe ser de "
-                   "enriquecimiento, alrededor de la vegetación existente."))
-            titulo_tabla(f"Composición a 10 m de {nom.lower()} en el AEE del {r.lower()}.")
-            _tabla(doc, t, anchos=[3, 1.5, 1])
-        figura(f"10m {r}", f"Cobertura a 10 m del AEE en el {r.lower()} (ESA WorldCover 2021).")
-        fr = _frases_cruce(res, r, objetivos)
-        if fr:
-            doc.add_heading(f"Diferencias entre el IDEAM 1:100.000 y la cobertura a 10 m ({r})", 3)
-            doc.add_paragraph(" ".join(fr) + " La cobertura válida es la del IDEAM; la de 10 m muestra el "
-                              "detalle dentro de cada polígono.")
-            figura(f"concordancia {r}", f"Concordancia entre el IDEAM 1:100.000 y ESA WorldCover 10 m en el AEE "
-                                        f"del {r.lower()}.")
-            titulo_tabla(f"Área de cada clase a 10 m dentro de cada tipo de cobertura IDEAM ({r}).")
-            _tabla(doc, res["cruce"][r][1], letra=7)
-        c = res.get("cambio", {}).get(r)
-        if c:
-            doc.add_heading(f"Cobertura natural y pérdida de bosque ({r})", 3)
-            doc.add_paragraph(" ".join(aee_cambio.resumen_texto(z, c)))
-            figura(f"natural {r}", f"Cobertura natural según el IDEAM 1:100.000 en el AEE del {r.lower()}.")
-            figura(f"esri {r}", f"Coberturas Esri Land Cover 10 m ({c.get('anio_esri')}) en el AEE del {r.lower()}.")
-            figura(f"hansen {r}", f"Bosque en 2000 y pérdida de bosque por periodo (Hansen) en el AEE del "
-                                  f"{r.lower()}.")
-            titulo_tabla(f"Pérdida de bosque por periodo según Hansen ({r}).")
-            _tabla(doc, aee_cambio.tabla_periodos(c))
+            f"{_fmt(z['ha'] / z['ha_unidad'] * 100 if z['ha_unidad'] else 0)} % de la unidad. Predominan {top}; "
+            f"{nom.lower()} ocupa {_fmt(ha_obj)} ha ({_fmt(ha_obj / z['ha'] * 100 if z['ha'] else 0)} % del AEE).")
+        figura(f"coberturas {r}", f"Mapa de áreas potenciales para compensación en el {r.lower()} (coberturas "
+                                  "IDEAM 1:100.000).")
 
-    doc.add_heading("3. Implicaciones para la siembra", 1)
-    doc.add_paragraph(
-        "La medida aplicable depende de la cobertura que se encuentre en el predio. En pastos limpios sin "
-        "regeneración se hace restauración activa a la densidad exigida, con predominio de especies pioneras e "
-        "intermedias. En pastos arbolados o enmalezados y en mosaicos con espacios naturales, la siembra se "
-        "concentra en especies de estados sucesionales más avanzados y complementa la regeneración existente. La "
-        "vegetación secundaria, los arbustales y los bosques se destinan a preservación y no se cuentan dentro del "
-        "área de siembra. La clasificación definitiva se hará en el diagnóstico del predio (fase 0).")
-
+    # ── Caracterización de fauna (11.2.x) ────────────────────────────────────
     if F:
         esp, col, nom_f = F["esp"], F["col_prob"], F["nombre_obj"]
-        doc.add_heading("4. Fauna potencial en el AEE", 1)
-        for p in texto_metodo_fauna(res, F):
+        metodo = texto_metodo_fauna(res, F)
+        doc.add_heading("Caracterización de fauna asociada a las AEE del municipio y la subzona hidrográfica", 2)
+
+        doc.add_heading("Fuentes de información y metodología de recopilación", 3)
+        for p in metodo[:4]:
             doc.add_paragraph(p)
+        titulo_tabla("Principales conjuntos de datos de GBIF usados.")
+        _tabla(doc, F["fuentes"].head(10), anchos=[5.5, 2.5, 1.2])
+        guia("la lista completa de conjuntos de datos está en el Excel (hoja «Fuentes GBIF»); cítalos con su DOI "
+             "en la bibliografía.")
+
+        doc.add_heading("Composición de fauna registrada", 3)
         por_g = ", ".join(f"{int((esp['Grupo'] == g).sum())} {g.lower()}" for g in F["grupos"]
                           if (esp["Grupo"] == g).any())
         prob = esp[col].value_counts()
         doc.add_paragraph(
-            f"La fauna potencial del AEE comprende {len(esp)} especies: {por_g}. De ellas, {int(prob.get('Alta', 0))} "
-            f"tienen probabilidad alta de usar {nom_f.lower()}, {int(prob.get('Media', 0))} media y "
+            f"En el AEE se registraron {len(esp)} especies de fauna: {por_g}. De ellas, {int(prob.get('Alta', 0))} "
+            f"tienen probabilidad alta de presencia en {nom_f.lower()}, {int(prob.get('Media', 0))} media y "
             f"{int(prob.get('Baja', 0))} baja.")
-        titulo_tabla("Número de especies potenciales por grupo y rango.")
+        titulo_tabla("Composición de la fauna registrada en el AEE por grupo taxonómico y rango.")
         _tabla(doc, resumen_grupos(esp, F["areas"]))
         titulo_tabla(f"Especies por probabilidad de presencia en {nom_f.lower()}.")
         _tabla(doc, af.resumen_probabilidad(esp, col))
         figura("fauna", f"Registros de fauna de GBIF en el AEE del {F['zona_analisis'].lower()}; resaltados los "
                         f"que caen en {nom_f.lower()}.")
 
-        doc.add_heading(f"Especies de interés y su presencia esperada en {nom_f.lower()}", 2)
+        doc.add_heading("Especies de interés para la conservación", 3)
         ti = tabla_interes_agrupada(F)
         if ti.empty:
             doc.add_paragraph("No se identificaron especies amenazadas, endémicas ni exóticas en la fauna potencial.")
@@ -1068,34 +1096,138 @@ def word(res, objetivos, mapas, F=None, atc_por_rango=None):
             doc.add_paragraph(
                 f"Se identificaron {len(i)} especies de interés por amenaza (MADS o UICN, incluida la categoría Casi "
                 f"Amenazada), endemismo o carácter exótico; {len(amen)} están en categoría CR, EN o VU. La tabla "
-                f"agrupa las especies con el mismo hábitat y explica por qué su presencia en {nom_f.lower()} es "
-                "alta, media o baja.")
-            titulo_tabla(f"Especies de interés (amenazadas, endémicas o exóticas) y su presencia esperada en "
+                f"las agrupa por hábitat y explica por qué su presencia en {nom_f.lower()} es alta, media o baja.")
+            titulo_tabla(f"Especies de fauna de interés para la conservación y su presencia esperada en "
                          f"{nom_f.lower()}.")
             _tabla(doc, ti, anchos=[2.0, 1.3, 1.0, 0.9, 4.2], color_col="Presencia esperada")
+            guia("el endemismo sale de listas de referencia y de GBIF; verifícalo antes de radicar.")
 
-        doc.add_heading(f"Fauna esperada en {nom_f.lower()}", 2)
-        te = tabla_esperada(F, 40)
+        doc.add_heading("Análisis de la información y relevancia para la selección de áreas de compensación", 3)
+        for r in rangos:
+            z = res["zonas"][r]
+            obj = aee.coberturas_objetivo(z, objetivos)
+            ha_obj = float(obj["ha"].sum()) if not obj.empty else 0.0
+            pct_nat, _ = aee_cambio.natural_ideam(z)
+            frase = (f"{r}: {nom.lower()} ocupa {_fmt(ha_obj, 0)} ha ({_fmt(ha_obj / z['ha'] * 100 if z['ha'] else 0)} "
+                     f"% del AEE) y la cobertura natural del IDEAM, el {_fmt(pct_nat)} %.")
+            d10 = res.get("detalle_10m", {}).get(r, {}).get("Cobertura objetivo")
+            if d10 is not None and not d10.empty:
+                arb = d10[d10["Clase (10 m)"].isin(["Árboles", "Arbustal"])]
+                frase += (f" A 10 m (ESA WorldCover 2021), dentro de {nom.lower()} hay {_fmt(float(arb['Área (ha)'].sum()), 0)} "
+                          f"ha de árboles y arbustos ({_fmt(float(arb['%'].sum()))} %): cercas vivas, árboles "
+                          "dispersos y pequeños relictos que el mapa 1:100.000 no separa.")
+            doc.add_paragraph(frase)
+        fr = _frases_cruce(res, rangos[0], objetivos)
+        if fr:
+            doc.add_paragraph(" ".join(fr) + " La cobertura válida es la del IDEAM; la de 10 m muestra el detalle "
+                              "dentro de cada polígono y ayuda a priorizar predios.")
+            figura(f"concordancia {rangos[0]}", f"Concordancia entre la cobertura del IDEAM 1:100.000 y ESA "
+                                                f"WorldCover 10 m en el AEE del {rangos[0].lower()}.")
+        guia("aquí van los criterios de selección del predio que se derivan de la fauna (cercanía a remanentes "
+             "donde se registraron las especies amenazadas, potreros con cercas vivas, humedales). El cruce completo "
+             "IDEAM frente a 10 m está en el Anexo B.")
+
+        doc.add_heading(f"Fauna esperada en la cobertura objetivo", 3)
+        te = tabla_esperada(F, 20)
         if te.empty:
             doc.add_paragraph(f"Ninguna especie tiene probabilidad alta de usar {nom_f.lower()}.")
         else:
             doc.add_paragraph(
-                f"Las especies con probabilidad alta de usar {nom_f.lower()} son, en su mayoría, de áreas abiertas, "
-                "generalistas o de borde. Orientan el monitoreo de fauna y la selección de especies vegetales que "
-                "ofrezcan alimento y percha (frutos, flores y árboles de copa amplia). La tabla presenta las 40 con "
-                "más registros en la cobertura; el listado completo está en el anexo y en el Excel.")
-            titulo_tabla(f"Fauna con probabilidad alta en {nom_f.lower()} y justificación.")
+                f"Las {int(prob.get('Alta', 0))} especies con probabilidad alta de usar {nom_f.lower()} son, en su "
+                "mayoría, de áreas abiertas, generalistas o de borde. Orientan el monitoreo de fauna y la selección de "
+                "especies vegetales que ofrezcan alimento y percha. La tabla presenta las 20 con más registros en la "
+                "cobertura; el listado completo está en el Anexo A.")
+            titulo_tabla(f"Especies con probabilidad alta de presencia en {nom_f.lower()} (20 con más registros).")
             _tabla(doc, te, anchos=[0.8, 1.6, 1.3, 1.3, 0.8, 3.6])
 
-        doc.add_heading("Fuentes de los registros", 2)
-        _tabla(doc, F["fuentes"].head(40), anchos=[5.5, 2.5, 1.2])
-        doc.add_heading("Anexo. Listado de fauna potencial del AEE", 2)
+        doc.add_heading("Especies exóticas e invasoras", 3)
+        ex = esp[esp["Exótica o invasora"].map(es_exotica)] if "Exótica o invasora" in esp else esp.head(0)
+        if ex.empty:
+            doc.add_paragraph("No se registraron especies exóticas o invasoras en el AEE.")
+        else:
+            lista = "; ".join(f"{e['Especie']}" + (f" ({e['Nombre común']})" if e.get("Nombre común") else "")
+                              + f", probabilidad {str(e[col]).lower()} en {nom_f.lower()}"
+                              for _, e in ex.iterrows())
+            doc.add_paragraph(f"En el AEE se registraron {len(ex)} especies exóticas o potencialmente invasoras: "
+                              f"{lista}. Conviene registrarlas en el monitoreo para separar su presencia de la "
+                              "fauna nativa.")
+
+        doc.add_heading("Limitaciones de la información secundaria", 3)
+        for p in metodo[4:]:
+            doc.add_paragraph(p)
+
+    # ══ ¿CÓMO COMPENSAR? ═════════════════════════════════════════════════════
+    doc.add_heading("¿Cómo compensar?", 1)
+    doc.add_heading("Zonificación de las acciones de compensación", 2)
+    doc.add_paragraph(
+        "La medida aplicable depende de la cobertura que se encuentre en el predio. En pastos limpios sin "
+        "regeneración se hace restauración activa a la densidad exigida, con predominio de especies pioneras e "
+        "intermedias. En pastos arbolados o enmalezados y en mosaicos con espacios naturales, la siembra se "
+        "concentra en especies de estados sucesionales más avanzados y complementa la regeneración existente. La "
+        "vegetación secundaria, los arbustales y los bosques se destinan a preservación y no se cuentan dentro del "
+        "área de siembra. La clasificación definitiva se hará en el diagnóstico del predio.")
+    for r in rangos:
+        z = res["zonas"][r]
+        med = aee.resumen_medidas(z)
+        if med.empty:
+            continue
+        txt_med = "; ".join(f"{m['Medida que admite'].lower()} {_fmt(m['Área (ha)'])} ha ({_fmt(m['% del AEE'])} %)"
+                            for _, m in med.iterrows())
+        doc.add_paragraph(f"{r}: según la cobertura del IDEAM, el AEE admite {txt_med}.")
+        titulo_tabla(f"Coberturas del AEE en el {r.lower()} y medida que admite cada una.")
+        _tabla(doc, z["tabla"].drop(columns=["Grado de transformación"]), anchos=[2.3, 1.6, 0.8, 0.7, 1.4, 2.6])
+    if mapas.get(f"10m {rangos[0]}"):
+        figura(f"10m {rangos[0]}", f"Cobertura a 10 m del AEE en el {rangos[0].lower()} (ESA WorldCover 2021): "
+                                   "los árboles dentro de los pastos marcan dónde la siembra es de enriquecimiento.")
+
+    # ══ ANÁLISIS DE ADICIONALIDAD ═════════════════════════════════════════════
+    if res.get("cambio"):
+        doc.add_heading("Análisis de adicionalidad", 1)
+        doc.add_heading("Cobertura natural y pérdida de bosque dentro del AEE", 2)
+        guia("la TPACB del municipio, la subzona y la zona (Tabla 17), las alertas de MapBiomas (Tabla 18), las "
+             "iniciativas (Tabla 19) y la proyección (Tabla 20) salen del Excel del plan, no de este documento. "
+             "Este ítem solo describe el AEE.")
+        doc.add_paragraph(
+            "Cuatro fuentes describen la cobertura arbórea o natural del AEE y dan cifras distintas porque miden "
+            "cosas distintas: el IDEAM delimita polígonos de cobertura natural a escala 1:100.000; ESA y Esri "
+            "clasifican píxeles de 10 m y difieren en qué llaman «árboles»; Hansen cuenta como bosque todo píxel de "
+            f"30 m con más del {aee_cambio.TREECOVER_UMBRAL} % de dosel en 2000, incluidos los árboles de los potreros. Por eso "
+            "las cifras no se restan entre sí: la diferencia entre ESA (2021) y Esri (2024) no es pérdida entre esos "
+            "años. La cobertura oficial para el plan es la del IDEAM.")
+        for r in rangos:
+            if res["cambio"].get(r):
+                titulo_tabla(f"Cobertura arbórea o natural del AEE del {r.lower()} según cada fuente.")
+                _tabla(doc, _fuentes_cobertura(res, r), anchos=[2.8, 4.4, 1.0, 0.9])
+        doc.add_paragraph(
+            "La pérdida de bosque se mide con Hansen et al. (2013), la misma fuente de la TPACB: es el bosque de 2000 "
+            "que perdió el dosel entre 2001 y el último año disponible. Dentro del AEE la pérdida fue mayor en el "
+            "primer quinquenio y ha disminuido, en parte porque queda menos bosque por perder; la fila final da la "
+            "pérdida anual media, calculada igual que la TPACB pero solo dentro del AEE.")
+        titulo_tabla(f"Pérdida de bosque (dosel > {aee_cambio.TREECOVER_UMBRAL} % en 2000) dentro del AEE por periodo (Hansen).")
+        _tabla(doc, _perdida_rangos(res), anchos=[3.2] + [1.8] * len(res["cambio"]))
+        for r in rangos[:1]:
+            figura(f"hansen {r}", f"Bosque en 2000 y pérdida de bosque por periodo (Hansen) en el AEE del {r.lower()}.")
+            figura(f"natural {r}", f"Cobertura natural según el IDEAM 1:100.000 en el AEE del {r.lower()}.")
+        guia("los mapas de Esri y de los demás rangos están en la carpeta mapas del ZIP; usa solo los que cites.")
+
+    # ══ ANEXOS ═══════════════════════════════════════════════════════════════
+    if F:
+        doc.add_heading("Anexo A. Listado de fauna potencial del AEE", 1)
         cols = [c for c in ["Grupo", "Familia", "Especie", "Nombre común", "IUCN", "MADS 0126/2024", "Hábitat típico",
                             col, "Justificación"] if c in esp.columns]
         _tabla(doc, af.ordenar_por_probabilidad(esp, col)[cols], color_col=col, letra=7,
                anchos=[0.6, 0.9, 1.3, 1.0, 0.4, 0.5, 0.9, 0.6, 3.2])
+    if res.get("cruce"):
+        doc.add_heading("Anexo B. Cruce IDEAM 1:100.000 frente a la cobertura a 10 m", 1)
+        for r in rangos:
+            if r in res["cruce"]:
+                fr = _frases_cruce(res, r, objetivos)
+                if fr:
+                    doc.add_paragraph(" ".join(fr))
+                titulo_tabla(f"Área de cada clase a 10 m dentro de cada tipo de cobertura IDEAM ({r}).")
+                _tabla(doc, res["cruce"][r][1], letra=7)
 
-    doc.add_heading("Fuentes", 1)
+    doc.add_heading("Bibliografía", 1)
     for f in [
         "IDEAM, IAvH, Invemar, SINCHI, IIAP, PNN e IGAC (2017). Mapa de Ecosistemas Continentales, Costeros y "
         "Marinos de Colombia, escala 1:100.000.",

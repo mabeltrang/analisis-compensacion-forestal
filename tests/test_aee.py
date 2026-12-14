@@ -338,3 +338,27 @@ def test_png_desde_compute_pixels():
     im = Image.open(io.BytesIO(aee.rgba_a_png(arr)))
     assert im.size == (5, 3) and im.mode == "RGBA"
     assert im.getpixel((0, 0)) == (200, 0, 0, 255) and im.getpixel((4, 2))[3] == 0
+
+
+def test_word_por_items_del_plan_con_cobertura_y_perdida():
+    import docx
+    res, F = _fauna(_res())
+    r1 = list(res["zonas"])[0]
+    res["detalle_10m"] = {r1: {"AEE": pd.DataFrame({"Clase (10 m)": ["Pastizal / pastos", "Árboles"],
+                                                    "Área (ha)": [80.0, 20.0], "%": [80.0, 20.0]}),
+                               "Cobertura objetivo": pd.DataFrame({"Clase (10 m)": ["Pastizal / pastos", "Árboles"],
+                                                                   "Área (ha)": [9.0, 1.0], "%": [90.0, 10.0]})}}
+    res["cambio"] = {r1: {"anio_esri": 2024, "ultimo_hansen": 2025, "bosque_2000_ha": 50.0,
+                          "tabla_esri": pd.DataFrame({"Clase Esri 10 m": ["Pastizal / matorral", "Árboles"],
+                                                      "Área (ha)": [90.0, 10.0], "%": [90.0, 10.0]}),
+                          "tabla_perdida": pd.DataFrame({"Año": [2001, 2024], "Pérdida de bosque (ha)": [6.0, 4.0]})}}
+    t = sal._perdida_rangos(res)
+    assert t.iloc[-1, 1] == "0,800 %"            # 10 ha / 50 ha / 25 años
+    d = docx.Document(io.BytesIO(sal.word(res, ["Pastos limpios"], {}, F, {r1: 8.05})))
+    titulos = [p.text for p in d.paragraphs if p.style.name.startswith("Heading")]
+    for t in ["¿Dónde compensar?", "Zonificación potencial de AEE", "Composición de fauna registrada",
+              "Especies de interés para la conservación", "¿Cómo compensar?",
+              "Zonificación de las acciones de compensación", "Análisis de adicionalidad",
+              "Cobertura natural y pérdida de bosque dentro del AEE"]:
+        assert t in titulos, t
+    assert titulos.index("¿Dónde compensar?") < titulos.index("¿Cómo compensar?") < titulos.index("Análisis de adicionalidad")

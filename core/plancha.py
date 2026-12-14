@@ -132,7 +132,7 @@ def _localizacion(fig, ubic):
     dep.plot(ax=a, color="#29B6F6", edgecolor="#0277BD", lw=0.15)
     if not sel_d.empty:
         sel_d.plot(ax=a, color="#E53935", lw=0)
-    _encuadrar(a, (-79.3, -4.4, -66.6, 12.7), 0.0)
+    _encuadrar(a, (-79.3, -4.4, -66.6, 12.7), 0.06)
     e.text(0.04, 0.45, "COLOMBIA", va="center", fontsize=8.5, fontweight="bold")
     # Departamento
     a, e = paneles[1]
@@ -162,7 +162,8 @@ def _encuadrar(a, b, margen=0.08):
     m = max(x1 - x0, y1 - y0) * margen
     x0, y0, x1, y1 = x0 - m, y0 - m, x1 + m, y1 + m
     asp = 1 / math.cos(math.radians((y0 + y1) / 2))
-    pos = a.get_position()
+    # Tamaño original del recuadro: geopandas ya pudo encogerlo al fijar el aspecto al dibujar.
+    pos = a.get_position(original=True)
     caja = (pos.width * ANCHO_IN) / (pos.height * ALTO_IN)
     dx, dy = x1 - x0, (y1 - y0) * asp
     if dx / dy < caja:
