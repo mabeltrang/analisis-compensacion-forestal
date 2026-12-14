@@ -165,7 +165,7 @@ def que_calcula():
         '<div class="u-intro">Con el KMZ y el inventario calcula, en una sola corrida: '
         '<b>contexto</b> (municipio, CAR, bioma, subzona), <b>FCAFU</b> por cobertura, <b>ATC</b> por rango, '
         '<b>AEE</b> por rango con sus coberturas (IDEAM 1:100.000 frente a ESA 10 m), la <b>pérdida de bosque</b> '
-        '(Hansen) y el cambio de coberturas (Esri 10 m), la <b>fauna</b> de GBIF con su probabilidad en la '
+        '(Hansen), la <b>fauna</b> de GBIF con su probabilidad en la '
         'cobertura a compensar, <b>adicionalidad</b>, <b>alertas</b>, <b>amenaza y vedas</b> y <b>especies para '
         'siembra</b>. Los resultados se abren en una pestaña nueva, con un ZIP con el Excel (y texto sugerido), '
         'el Word, el KMZ y las planchas en JPG con el formato oficial.</div>'

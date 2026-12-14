@@ -2,7 +2,6 @@
 """
 Cobertura y pérdida de bosque en el AEE, para mapas con el formato de Unergy:
 
-- Esri Land Cover 10 m del último año (2024).
 - Cobertura natural del IDEAM 1:100.000.
 - Hansen: bosque en 2000 (dosel > umbral) y lo que se perdió de ese bosque por periodo, la misma
   fuente de la tasa BAU de la adicionalidad.
@@ -16,13 +15,6 @@ import pandas as pd
 from core import aee
 from core.contexto import HANSEN_DATASET, TREECOVER_UMBRAL
 
-ESRI = "projects/sat-io/open-datasets/landcover/ESRI_Global-LULC_10m_TS"
-CLASES_ESRI = {
-    1: ("Agua", "#1A5BAB"), 2: ("Árboles", "#358221"), 4: ("Vegetación inundada", "#87D19E"),
-    5: ("Cultivos", "#FFDB5C"), 7: ("Área construida", "#ED022A"), 8: ("Suelo desnudo", "#A59B8F"),
-    9: ("Nieve", "#F2FAFF"), 10: ("Nubes", "#C8C8C8"), 11: ("Pastizal/matorral", "#C0B34B"),
-}
-ANIO_ESRI = 2024
 # Tipos IDEAM que cuentan como cobertura natural (bosque, arbustal, herbazal, vegetación secundaria)
 NATURALES = {"Bosque", "Vegetación secundaria y arbustales", "Herbazales y sabanas naturales"}
 COLOR_NATURAL, COLOR_NO_NATURAL = "#1b5e20", "#e8e0c8"
@@ -48,17 +40,7 @@ def _thumb(ee, img, geom, ancho):
     return aee.png_ee(ee, img.clip(aee.geom_ee(ee, geom, (x1 - x0) / ancho)), geom.bounds, ancho)
 
 
-def _anio_esri(ee, region, pedido):
-    """El año pedido si la colección lo tiene sobre la zona; si no, el más cercano."""
-    col = ee.ImageCollection(ESRI).filterBounds(region)
-    candidatos = list(range(2017, 2027))
-    n = ee.Dictionary.fromLists([str(a) for a in candidatos],
-                                [col.filterDate(f"{a}-01-01", f"{a}-12-31").size() for a in candidatos]).getInfo()
-    disp = [a for a in candidatos if n.get(str(a), 0) > 0]
-    return min(disp, key=lambda d: abs(d - pedido)) if disp else None
-
-
-def calcular(zona, anio=ANIO_ESRI, ancho=1600):
+def calcular(zona, ancho=1600):
     ee = aee._ee()
     geom = zona["geom"]
     escala = aee.ESCALA_10M.get(zona["rango"], 20)
@@ -66,26 +48,7 @@ def calcular(zona, anio=ANIO_ESRI, ancho=1600):
     area = ee.Image.pixelArea().divide(10000)
     x0, y0, x1, y1 = geom.bounds
     ancho_m = (x1 - x0) * 111_320 * math.cos(math.radians((y0 + y1) / 2))
-    salida = {"bounds": geom.bounds, "esri": None, "anio_esri": None}
-
-    # Esri 10 m del último año
-    anio = _anio_esri(ee, region, anio)
-    t = pd.DataFrame(columns=["Clase Esri 10 m", "Área (ha)", "%"])
-    if anio:
-        clases = sorted(CLASES_ESRI)
-        img = (ee.ImageCollection(ESRI).filterDate(f"{anio}-01-01", f"{anio}-12-31").mosaic()
-               .select(0).rename("clase"))
-        vis = img.remap(clases, list(range(len(clases)))).visualize(
-            min=0, max=len(clases) - 1, palette=[CLASES_ESRI[c][1] for c in clases])
-        salida["esri"], salida["anio_esri"] = _thumb(ee, vis, geom, ancho), anio
-        g = area.addBands(img).reduceRegion(ee.Reducer.sum().group(1, "clase"), region, escala,
-                                            maxPixels=1e11, tileScale=4).getInfo()
-        filas = [(CLASES_ESRI.get(int(x["clase"]), (str(x["clase"]),))[0], x["sum"]) for x in g.get("groups", [])]
-        if filas:
-            t = pd.DataFrame(filas, columns=["Clase Esri 10 m", "Área (ha)"]).sort_values("Área (ha)", ascending=False)
-            t["%"] = (t["Área (ha)"] / t["Área (ha)"].sum() * 100).round(1)
-            t["Área (ha)"] = t["Área (ha)"].round(1)
-    salida["tabla_esri"] = t
+    salida = {"bounds": geom.bounds}
 
     # Hansen: bosque en 2000 y pérdida de ese bosque por periodo. Un píxel de pérdida mide 30 m; a la escala
     # de un AEE de miles de hectáreas se pierde en la imagen, así que en el mapa se engrosa (solo visual).
@@ -149,10 +112,6 @@ def resumen_texto(zona, c):
         if not tp.empty:
             peor = tp.sort_values("Pérdida de bosque (ha)", ascending=False).iloc[0]
             frases.append(f"El año con más pérdida fue {int(peor['Año'])} ({aee_fmt(peor['Pérdida de bosque (ha)'], 1)} ha).")
-    te = c.get("tabla_esri", pd.DataFrame())
-    if not te.empty and c.get("anio_esri"):
-        top = ", ".join(f"{r['Clase Esri 10 m'].lower()} {aee_fmt(r['%'])} %" for _, r in te.head(3).iterrows())
-        frases.append(f"Con Esri Land Cover 10 m ({c['anio_esri']}), el AEE se reparte en {top}.")
     return frases
 
 

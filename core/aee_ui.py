@@ -304,11 +304,10 @@ def render(key, atc_por_rango=None, prefijo_archivo=None):
             c = res.get("cambio", {}).get(r)
             if c:
                 from core import aee_cambio
-                st.markdown("**Cobertura natural y pérdida de bosque (Hansen, Esri 10 m)**")
+                st.markdown("**Cobertura natural (IDEAM) y pérdida de bosque (Hansen)**")
                 for frase in aee_cambio.resumen_texto(z, c):
                     st.caption(frase)
-                for clave, tabla in (("hansen", aee_cambio.tabla_periodos(c)), ("esri", c["tabla_esri"]),
-                                     ("natural", None)):
+                for clave, tabla in (("hansen", aee_cambio.tabla_periodos(c)), ("natural", None)):
                     if f"{clave} {r}" not in s["mapas"]:
                         continue
                     c1, c2 = st.columns([3, 2])

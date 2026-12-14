@@ -348,9 +348,7 @@ def test_word_por_items_del_plan_con_cobertura_y_perdida():
                                                     "Área (ha)": [80.0, 20.0], "%": [80.0, 20.0]}),
                                "Cobertura objetivo": pd.DataFrame({"Clase (10 m)": ["Pastizal / pastos", "Árboles"],
                                                                    "Área (ha)": [9.0, 1.0], "%": [90.0, 10.0]})}}
-    res["cambio"] = {r1: {"anio_esri": 2024, "ultimo_hansen": 2025, "bosque_2000_ha": 50.0,
-                          "tabla_esri": pd.DataFrame({"Clase Esri 10 m": ["Pastizal / matorral", "Árboles"],
-                                                      "Área (ha)": [90.0, 10.0], "%": [90.0, 10.0]}),
+    res["cambio"] = {r1: {"ultimo_hansen": 2025, "bosque_2000_ha": 50.0,
                           "tabla_perdida": pd.DataFrame({"Año": [2001, 2024], "Pérdida de bosque (ha)": [6.0, 4.0]})}}
     t = sal._perdida_rangos(res)
     assert t.iloc[-1, 1] == "0,800 %"            # 10 ha / 50 ha / 25 años
@@ -361,4 +359,7 @@ def test_word_por_items_del_plan_con_cobertura_y_perdida():
               "Zonificación de las acciones de compensación", "Análisis de adicionalidad",
               "Cobertura natural y pérdida de bosque dentro del AEE"]:
         assert t in titulos, t
+    assert not any(t.startswith("Anexo") for t in titulos)
+    texto = " ".join(p.text for p in d.paragraphs)
+    assert "Esri" not in texto and "de 6 ha en 2001–2005 a 4 ha en 2021–2025" in texto
     assert titulos.index("¿Dónde compensar?") < titulos.index("¿Cómo compensar?") < titulos.index("Análisis de adicionalidad")

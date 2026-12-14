@@ -73,7 +73,7 @@ def calcular(geom, ctx=None, rangos=RANGOS_DEFECTO, zona_analisis=ZONA_ANALISIS_
                 concordancia[r] = mc
         except Exception as e:
             avisos.append(f"No se pudo comparar el IDEAM con la cobertura a 10 m del {r}: {e}")
-        avance(f"{r}: pérdida de bosque (Hansen) y cambio de coberturas (Esri 10 m)", 0.18 + 0.12 * (i + 0.5) / len(zonas))
+        avance(f"{r}: pérdida de bosque (Hansen)", 0.18 + 0.12 * (i + 0.5) / len(zonas))
         try:
             from core import aee_cambio
             cambio[r] = aee_cambio.calcular(z)
