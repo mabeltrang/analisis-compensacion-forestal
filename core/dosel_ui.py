@@ -139,14 +139,15 @@ def render():
    usa el NDVI del percentil 25, el momento más seco: el pasto está café y las copas siguen verdes.
 2. **Fracción de copa** de cada celda de 10 m por mezcla lineal del NDVI entre pasto sin árboles
    ({res['extremos'][0]:.2f}) y copa cerrada ({res['extremos'][1]:.2f}).
-3. **Densidad de dosel:** fracción media de copa en una ventana de {res['ventana_m']} m, cortada en las clases de
-   la leyenda CORINE Land Cover para Colombia (< 10, 10–30, 30–50, 50–70 y ≥ 70 %). Agua, zonas urbanas y
+3. **Densidad de dosel:** fracción media de copa en una ventana de {res['ventana_m']} m, asignada a las clases de
+   la leyenda CORINE Land Cover adaptada para Colombia (IDEAM, 2010): 2.3.1 Pastos limpios (árboles < 30 %),
+   2.3.2 Pastos arbolados (30–50 %), 3.1.2 Bosque abierto (50–70 %) y 3.1.1 Bosque denso (> 70 %). Agua, zonas urbanas y
    cultivos vienen de ESA WorldCover 2021.
 4. **Unidad mínima:** {dosel.UMC_HA:g} ha (mapa 1:10.000), con bordes suavizados.
 
 5. **Bosque:** una mancha con dosel ≥ 50 % es bosque solo si mide {dosel.BOSQUE_MIN_HA:g} ha o más (definición de
    bosque natural del IDEAM: área mínima 1 ha, dosel ≥ 30 % y altura ≥ 5 m); si es más pequeña, queda en pastos
-   arbolados. Si toca un drenaje, es **bosque de galería y ripario**. Drenajes: {res['fuente_drenajes']}.
+   arbolados. Si toca un drenaje, es **3.1.4 Bosque de galería y ripario**. Drenajes: {res['fuente_drenajes']}.
 
 Es una clasificación preliminar: delimita bien manchas de densidad de árboles, pero no reemplaza la
 verificación en campo.

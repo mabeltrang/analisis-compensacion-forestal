@@ -429,15 +429,15 @@ def test_coberturas_por_densidad_de_dosel():
     res = dosel.analizar(geom, 50, capas=(capas, transform))
     t = res["tabla"].set_index("Cobertura")
     assert t.loc["Total", "Área (ha)"] == pytest.approx(36, rel=0.03)
-    assert t.loc["Bosque denso", "Área (ha)"] > 12
+    assert t.loc["3.1.1 Bosque denso", "Área (ha)"] > 12
     # copa cerrada fijada más alta (calibración): el este baja de clase
     res2 = dosel.analizar(geom, 50, ndvi_copa=0.95, capas=(capas, transform))
     t2 = res2["tabla"].set_index("Cobertura")["Área (ha)"]
-    assert res2["extremos"] == (0.3, 0.95) and t2.get("Bosque denso", 0) < 3
-    assert t2["Bosque abierto o vegetación secundaria"] > 12
+    assert res2["extremos"] == (0.3, 0.95) and t2.get("3.1.1 Bosque denso", 0) < 3
+    assert t2["3.1.2 Bosque abierto"] > 12
     with zipfile.ZipFile(io.BytesIO(dosel.kmz(res))) as z:
         kml = z.read("doc.kml").decode("utf-8")
-    assert "Bosque denso · dosel ≥ 70 %" in kml and 'id="d5"' in kml
+    assert "3.1.1 Bosque denso · dosel ≥ 70 %" in kml and 'id="d5"' in kml
     assert dosel.mapa(res)[:4] == b"\x89PNG" and dosel.imagen_satelite(res)[:4] == b"\x89PNG"
 
 
@@ -460,8 +460,8 @@ def test_reglas_de_bosque_area_minima_y_galeria():
         capas[k] = capas["esa"]
     res = dosel.analizar(geom, 50, capas=(capas, t))
     ha = res["tabla"].set_index("Cobertura")["Área (ha)"]
-    assert res["fuente_drenajes"].startswith("MERIT") and ha["Bosque de galería y ripario"] > 6
-    assert ha["Bosque denso"] > 6 and ha.get("Pastos arbolados", 0) > 0.1
+    assert res["fuente_drenajes"].startswith("MERIT") and ha["3.1.4 Bosque de galería y ripario"] > 6
+    assert ha["3.1.1 Bosque denso"] > 6 and ha.get("2.3.2 Pastos arbolados", 0) > 0.1
     # la mancha pequeña no queda como bosque
     peq = res["poligonos"][res["poligonos"].intersects(box(-75.4 + 6 * paso, 9.1 - 10 * paso,
                                                             -75.4 + 10 * paso, 9.1 - 6 * paso))]
@@ -469,7 +469,7 @@ def test_reglas_de_bosque_area_minima_y_galeria():
     # con una capa del IGAC que no toca nada, no hay galería
     lejos = gpd.GeoDataFrame(geometry=[LineString([(-75.5, 9.0), (-75.49, 9.01)])], crs=4326)
     res2 = dosel.analizar(geom, 50, capas=(capas, t), drenajes=dosel.drenajes_de_lineas(lejos))
-    assert "Bosque de galería y ripario" not in set(res2["tabla"]["Cobertura"]) and res2["fuente_drenajes"] == "IGAC (capa subida)"
+    assert "3.1.4 Bosque de galería y ripario" not in set(res2["tabla"]["Cobertura"]) and res2["fuente_drenajes"] == "IGAC (capa subida)"
     with zipfile.ZipFile(io.BytesIO(dosel.kmz(res))) as z:
         assert "Drenajes: MERIT" in z.read("doc.kml").decode("utf-8")
 
@@ -479,7 +479,7 @@ def test_comparacion_con_referencia_de_dosel():
     from shapely.geometry import box
     from core import dosel
     assert [dosel.codigo_de_texto(v) for v in ("<10 %", "10–30 %", "Pastos arbolados", "50-70", "≥70 %", "x")] == \
-        [1, 2, 3, 4, 5, None]
+        [1, 1, 3, 4, 5, None]
     paso = 10 / 111_320
     geom = box(-75.4, 9.1 - 60 * paso, -75.4 + 60 * paso, 9.1)
     res = dosel.analizar(geom, 50, capas=(_capas_dosel(), from_origin(-75.4, 9.1, paso, paso)))

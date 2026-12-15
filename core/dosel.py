@@ -8,7 +8,10 @@ Método (el mismo de la fotointerpretación por densidad de copas, con la fracci
 2. Fracción de copa de cada celda de 10 m por mezcla lineal del NDVI entre dos extremos: pasto sin árboles y copa
    cerrada, tomados de la misma zona (percentiles 5 y 99 del NDVI) o fijados a mano para calibrar.
 3. Densidad de dosel: fracción media de copa en una ventana móvil (por defecto 50 m).
-4. Clases por densidad con los cortes de CORINE Land Cover para Colombia: < 10, 10–30, 30–50, 50–70 y ≥ 70 %.
+4. Clases de la leyenda CORINE Land Cover adaptada para Colombia (IDEAM, 2010), por su % de cobertura arbórea:
+   2.3.1 Pastos limpios (pastos > 70 %, es decir, árboles < 30 %), 2.3.2 Pastos arbolados (árboles 30–50 %),
+   3.1.2 Bosque abierto (dosel 30–70 %; aquí 50–70 %, porque de 30 a 50 % en potrero es pasto arbolado) y
+   3.1.1 Bosque denso (dosel > 70 %).
    Agua, zonas urbanas y cultivos se toman de ESA WorldCover.
 5. Reglas de bosque: una mancha de dosel ≥ 50 % solo es bosque si mide 1 ha o más (definición de bosque del
    IDEAM); si es más pequeña, es parte de los pastos arbolados. Si toca un drenaje (IGAC subido por el usuario o
@@ -35,20 +38,20 @@ BOSQUE_MIN_HA = 1.0          # IDEAM: bosque natural con área mínima de 1 ha, 
 UPA_MIN_KM2 = 1.0            # cuenca mínima para que MERIT Hydro marque un drenaje
 DRENAJE_BUFFER_M = 30        # franja a cada lado de un drenaje del IGAC
 ESCALA_M = 10
-CORTES = (10, 30, 50, 70)
+CORTES = (30, 50, 70)
+_CLASE_POR_TRAMO = np.array([1, 3, 4, 5], dtype="uint8")     # < 30, 30–50, 50–70, ≥ 70 %
 UMC_HA = 0.25
 CLASES = {   # código: (cobertura, criterio, color)
-    1: ("Pastos limpios / herbazal", "dosel < 10 %", "#f3e39c"),
-    2: ("Pastos con arbolado disperso", "dosel 10–30 %", "#f0a54f"),
-    3: ("Pastos arbolados", "dosel 30–50 %", "#c3de7a"),
-    4: ("Bosque abierto o vegetación secundaria", "dosel 50–70 %, mancha ≥ 1 ha", "#5aae61"),
-    5: ("Bosque denso", "dosel ≥ 70 %, mancha ≥ 1 ha", "#1b6b35"),
-    9: ("Bosque de galería y ripario", "dosel ≥ 50 %, mancha ≥ 1 ha junto a un drenaje", "#00695c"),
-    6: ("Cultivos", "ESA WorldCover, dosel < 30 %", "#e5a1d0"),
-    7: ("Zonas urbanizadas", "ESA WorldCover", "#d7301f"),
-    8: ("Agua y áreas húmedas", "ESA WorldCover", "#2c7fb8"),
+    1: ("2.3.1 Pastos limpios", "árboles < 30 %", "#f3e39c"),
+    3: ("2.3.2 Pastos arbolados", "árboles 30–50 %", "#c3de7a"),
+    4: ("3.1.2 Bosque abierto", "dosel 50–70 %, mancha ≥ 1 ha", "#5aae61"),
+    5: ("3.1.1 Bosque denso", "dosel ≥ 70 %, mancha ≥ 1 ha", "#1b6b35"),
+    9: ("3.1.4 Bosque de galería y ripario", "dosel ≥ 50 %, mancha ≥ 1 ha junto a un drenaje", "#00695c"),
+    6: ("2.1–2.2 Cultivos", "ESA WorldCover, árboles < 30 %", "#e5a1d0"),
+    7: ("1.1 Zonas urbanizadas", "ESA WorldCover", "#d7301f"),
+    8: ("4.1 Áreas húmedas y 5.1 aguas continentales", "ESA WorldCover", "#2c7fb8"),
 }
-ORDEN = [1, 2, 3, 4, 5, 9, 6, 7, 8]
+ORDEN = [1, 3, 4, 5, 9, 6, 7, 8]
 _ESA = {40: 6, 50: 7, 80: 8, 90: 8}
 FUENTE = ("Fracción de copa: Sentinel-2 (ESA Copernicus), NDVI percentil 25 de época seca ene–mar 2024–2026, 10 m, nubes con "
           "Cloud Score+ · Agua, urbano y cultivos: ESA WorldCover 2021 · Drenajes: MERIT Hydro (Yamazaki et al., 2019) "
@@ -213,7 +216,7 @@ def clasificar(capas, transform, ventana_m=50, extremos=None, escala=ESCALA_M, u
     densidad = media_movil(fraccion_copa(capas, *extremos), r) * 100
     f = 5 if densidad.size <= 400_000 else 3 if densidad.size <= 1_500_000 else 2
     densidad = ampliar(densidad, f)
-    clase = (np.digitize(densidad, CORTES) + 1).astype("uint8")
+    clase = _CLASE_POR_TRAMO[np.digitize(densidad, CORTES)]
     esa = ampliar(capas["esa"], f, lineal=False)
     clase[(esa == 6) & (densidad < 30)] = 6
     clase[esa == 7] = 7
@@ -302,12 +305,16 @@ def analizar(geom, ventana_m=50, ndvi_pasto=None, ndvi_copa=None, capas=None, dr
 _PALABRAS = [(5, ("denso", "galer", "≥70", ">=70", ">70", "70-100", "70–100")),
              (4, ("50-70", "50–70", "secundaria", "abierto")),
              (3, ("30-50", "30–50", "arbolados")),
-             (2, ("10-30", "10–30", "disperso")),
-             (1, ("<10", "< 10", "0-10", "0–10", "herbazal", "limpio", "sin dosel"))]
+             (1, ("10-30", "10–30", "disperso", "<30", "<10", "< 10", "0-10", "0–10", "herbazal", "limpio",
+                  "sin dosel"))]
+_RANGO = {1: 0, 3: 1, 4: 2, 5: 3}        # posición de cada clase de dosel, para «la clase vecina»
 
 
 def codigo_de_texto(v):
-    """Clase de densidad (1–5) a partir de un texto como «10–30 %» o «Pastos arbolados»; None si no se reconoce."""
+    """
+    Clase de dosel (1, 3, 4 o 5) a partir de un texto como «30–50 %» o «Pastos arbolados»; None si no se reconoce.
+    Las clases < 10 y 10–30 % de una fotointerpretación son, en CLC Colombia, pastos limpios.
+    """
     t = str(v).lower().replace(" ", "").replace("%", "")
     for c, claves in _PALABRAS:
         if any(k.replace(" ", "") in t for k in claves):
@@ -325,14 +332,14 @@ def preparar_referencia(gdf):
         if n > n_mejor:
             mejor, n_mejor = col, n
     if mejor is None:
-        raise ValueError("No encontré una columna con las clases de densidad de dosel (p. ej. «10–30 %»).")
+        raise ValueError("No encontré una columna con las clases de densidad de dosel (p. ej. «30–50 %»).")
     ref = gdf.assign(codigo=gdf[mejor].map(codigo_de_texto)).dropna(subset=["codigo"])
     ref["codigo"] = ref["codigo"].astype(int)
     return ref[["codigo", "geometry"]].to_crs(4326), mejor
 
 
 def comparar(resultado, referencia):
-    """Concordancia por área entre el resultado y la referencia (solo clases 1–5, donde ambos tienen dato)."""
+    """Concordancia por área entre el resultado y la referencia (clases de dosel, donde ambos tienen dato)."""
     pol = resultado["poligonos"].assign(codigo=lambda d: d["codigo"].replace(9, 5))
     pol = pol[pol["codigo"] <= 5]
     utm = referencia.estimate_utm_crs()
@@ -343,10 +350,10 @@ def comparar(resultado, referencia):
     if total == 0:
         return {"total": 0, "exacta": 0, "vecina": 0, "matriz": pd.DataFrame()}
     igual = cruce.loc[cruce["codigo_1"] == cruce["codigo_2"], "ha"].sum()
-    vecina = cruce.loc[(cruce["codigo_1"] - cruce["codigo_2"]).abs() <= 1, "ha"].sum()
-    nombres = {c: CLASES[c][1] for c in range(1, 6)}
+    vecina = cruce.loc[(cruce["codigo_1"].map(_RANGO) - cruce["codigo_2"].map(_RANGO)).abs() <= 1, "ha"].sum()
+    nombres = {c: CLASES[c][0] for c in _RANGO}
     m = cruce.pivot_table(index="codigo_1", columns="codigo_2", values="ha", aggfunc="sum", fill_value=0)
-    m = m.reindex(index=range(1, 6), columns=range(1, 6), fill_value=0).round(2)
+    m = m.reindex(index=list(_RANGO), columns=list(_RANGO), fill_value=0).round(2)
     m.index = [f"Referencia {nombres[c]}" for c in m.index]
     m.columns = [f"Dosel GEE {nombres[c]}" for c in m.columns]
     return {"total": total, "exacta": igual / total * 100, "vecina": vecina / total * 100, "matriz": m}
@@ -428,6 +435,11 @@ def imagen_satelite(resultado):
     return buf.getvalue()
 
 
+def _coma(v, dec=2):
+    """Número con coma decimal (sin tocar los códigos CLC como «3.1.1»)."""
+    return f"{v:,.{dec}f}".replace(",", " ").replace(".", ",").replace(" ", ".")
+
+
 def _kml_color(hex_rgb, alfa):
     h = hex_rgb.lstrip("#")
     return f"{alfa:02x}{h[4:6]}{h[2:4]}{h[0:2]}"
@@ -456,8 +468,8 @@ def kmz(resultado, nombre="Coberturas por densidad de dosel"):
     for c in [c for c in ORDEN if c in set(gdf["codigo"])]:
         d = gdf[gdf["codigo"] == c]
         nom, crit, _ = CLASES[c]
-        carpetas.append(_carpeta(f"{nom} · {crit} ({d['ha'].sum():.2f} ha)".replace(".", ","), [
-            _pm(nom, g, f"d{c}", f"{escape(nom)}<br>{escape(crit)}<br>Área: {ha:.2f} ha".replace(".", ",")
+        carpetas.append(_carpeta(f"{nom} · {crit} ({_coma(d['ha'].sum())} ha)", [
+            _pm(nom, g, f"d{c}", f"{escape(nom)}<br>{escape(crit)}<br>Área: {_coma(ha)} ha"
                 + f"<br><small>{escape(FUENTE)}</small>") for g, ha in zip(d.geometry, d["ha"])], abierta=True))
     doc = ('<?xml version="1.0" encoding="UTF-8"?><kml xmlns="http://www.opengis.net/kml/2.2"><Document>'
            f"<name>{escape(nombre)}</name>" + "".join(estilos) + "".join(carpetas) + "</Document></kml>")
