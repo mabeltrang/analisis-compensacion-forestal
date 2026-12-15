@@ -22,6 +22,7 @@ Método (el mismo de la fotointerpretación por densidad de copas, con la fracci
 """
 import io
 import math
+import os
 
 import geopandas as gpd
 import numpy as np
@@ -85,6 +86,20 @@ def _pixeles(ee, img, bounds, paso, lado=1500, hilos=4):
     return salida
 
 
+def _coleccion_s2(ee, region):
+    desde, hasta, mes0, mes1 = EPOCA_SECA
+    return (ee.ImageCollection(S2).filterBounds(region).filterDate(desde, hasta)
+            .filter(ee.Filter.calendarRange(mes0, mes1, "month"))
+            .linkCollection(ee.ImageCollection(CLOUD_SCORE), ["cs_cdf"])
+            .map(lambda im: im.updateMask(im.select("cs_cdf").gte(0.6))))
+
+
+def _ndvi_seco(ee, col):
+    """NDVI del percentil 25 de la época seca (el momento más seco de cada celda), entre 0 y 1."""
+    return (col.map(lambda im: im.normalizedDifference(["B8", "B4"]).rename("ndvi"))
+            .reduce(ee.Reducer.percentile([25])).max(0).rename("ndvi"))
+
+
 def capas_gee(geom, escala=ESCALA_M):
     """
     Por celda de `escala` m sobre la caja de `geom` (con margen): NDVI de época seca ×250, color natural (r, g, b),
@@ -97,14 +112,9 @@ def capas_gee(geom, escala=ESCALA_M):
     x0, y0, x1, y1 = geom.bounds
     m = MARGEN_CELDAS * paso
     caja = ee.Geometry.Rectangle([x0 - m, y0 - m, x1 + m, y1 + m])
-    desde, hasta, mes0, mes1 = EPOCA_SECA
-    col = (ee.ImageCollection(S2).filterBounds(caja).filterDate(desde, hasta)
-           .filter(ee.Filter.calendarRange(mes0, mes1, "month"))
-           .linkCollection(ee.ImageCollection(CLOUD_SCORE), ["cs_cdf"])
-           .map(lambda im: im.updateMask(im.select("cs_cdf").gte(0.6))))
+    col = _coleccion_s2(ee, caja)
     s2 = col.select(["B2", "B3", "B4", "B8"]).median()
-    ndvi = (col.map(lambda im: im.normalizedDifference(["B8", "B4"]).rename("ndvi"))
-            .reduce(ee.Reducer.percentile([25])).max(0).multiply(250).round().unmask(0).toUint8().rename("ndvi"))
+    ndvi = _ndvi_seco(ee, col).multiply(250).round().unmask(0).toUint8().rename("ndvi")
     upa = ee.Image(MERIT).select("upa").multiply(10).round().min(65535).unmask(0).toUint16().rename("upa")
     rgb = (s2.select(["B4", "B3", "B2"], ["r", "g", "b"]).divide(1800).pow(0.8).multiply(255).min(255).round()
            .unmask(0).toUint8())
@@ -559,15 +569,25 @@ def calibrar(capas, t, puntos):
     detalle por punto.
     """
     x = np.array([ndvi_parcela(capas, t, p.Longitud, p.Latitud) for p in puntos.itertuples(index=False)])
-    y = puntos[COL_COPA].to_numpy(dtype=float) / 100
-    ok = ~np.isnan(x)
-    if ok.sum() < 8:
-        raise ValueError(f"Hacen falta al menos 8 puntos con copa anotada dentro del área (hay {int(ok.sum())}).")
-    b, a = np.polyfit(x[ok], y[ok], 1)
+    return _ajustar(x, puntos)
+
+
+def _referencias(x, y):
+    """Mínimos cuadrados de copa (0–1) = a + b·NDVI → (NDVI de pasto, NDVI de copa cerrada)."""
+    b, a = np.polyfit(x, y, 1)
     if b <= 0:
         raise ValueError("La copa observada no aumenta con el NDVI: revisa la tabla (¿puntos cambiados?).")
     pasto = float(np.clip(-a / b, 0.05, 0.75))
-    copa = float(np.clip((1 - a) / b, pasto + 0.1, 0.98))
+    return pasto, float(np.clip((1 - a) / b, pasto + 0.1, 0.98))
+
+
+def _ajustar(x, puntos, minimo=8):
+    y = puntos[COL_COPA].to_numpy(dtype=float) / 100
+    ok = ~np.isnan(x)
+    if ok.sum() < minimo:
+        raise ValueError(f"Hacen falta al menos {minimo} puntos con copa anotada dentro del área "
+                         f"(hay {int(ok.sum())}).")
+    pasto, copa = _referencias(x[ok], y[ok])
     est = np.clip((x - pasto) / (copa - pasto), 0, 1)
     err = np.abs(est[ok] - y[ok]) * 100
     ss = np.sum((y[ok] - y[ok].mean()) ** 2)
@@ -575,7 +595,68 @@ def calibrar(capas, t, puntos):
     detalle = puntos.assign(**{"NDVI de la parcela": np.round(x, 3), "Copa estimada (%)": np.round(est * 100),
                                "Diferencia (%)": np.round((est - y) * 100)})
     return {"pasto": round(pasto, 3), "copa": round(copa, 3), "n": int(ok.sum()), "error_medio": float(err.mean()),
-            "r2": float(r2), "detalle": detalle}
+            "r2": float(r2), "detalle": detalle, "tipo": "local"}
+
+
+# ── Calibración regional: todos los puntos guardados en datos/calibracion ──
+CARPETA_CALIBRACION = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "datos", "calibracion")
+
+
+def cargar_calibraciones(carpeta=CARPETA_CALIBRACION):
+    """Todas las plantillas llenas guardadas en el repositorio (CSV con «Área», Latitud, Longitud y la copa)."""
+    import glob
+    partes = []
+    for ruta in sorted(glob.glob(os.path.join(carpeta, "*.csv"))):
+        df = pd.read_csv(ruta, encoding="utf-8")
+        if "Área" not in df.columns:
+            df.insert(0, "Área", os.path.splitext(os.path.basename(ruta))[0])
+        partes.append(df)
+    if not partes:
+        return pd.DataFrame(columns=["Área", "Punto", "Latitud", "Longitud", COL_COPA])
+    df = pd.concat(partes, ignore_index=True)
+    return df.dropna(subset=["Latitud", "Longitud", COL_COPA]).reset_index(drop=True)
+
+
+def ndvi_puntos_gee(puntos):
+    """NDVI de época seca (el mismo de capas_gee) promediado en la parcela de 30 m de cada punto."""
+    from core import aee
+    ee = aee._ee()
+    feats = [ee.Feature(ee.Geometry.Rectangle(list(_parcela(p.Longitud, p.Latitud).bounds)), {"i": i})
+             for i, p in enumerate(puntos.itertuples(index=False))]
+    fc = ee.FeatureCollection(feats)
+    img = _ndvi_seco(ee, _coleccion_s2(ee, fc.geometry().bounds()))
+    sal = img.reduceRegions(collection=fc, reducer=ee.Reducer.mean(), scale=ESCALA_M).getInfo()
+    x = np.full(len(puntos), np.nan)
+    for f in sal["features"]:
+        v = f["properties"].get("mean")
+        if v is not None:
+            x[int(f["properties"]["i"])] = v
+    return x
+
+
+def calibracion_regional(puntos, x):
+    """
+    Referencias de NDVI ajustadas con los puntos de todas las áreas. El error se valida dejando fuera un área a la
+    vez: se ajusta con las demás y se mide el error en la que quedó fuera (lo que se esperaría en un área nueva).
+    """
+    cal = _ajustar(np.asarray(x, dtype=float), puntos, minimo=15)
+    y = puntos[COL_COPA].to_numpy(dtype=float) / 100
+    ok = ~np.isnan(x)
+    por_area = []
+    for area in puntos["Área"].unique():
+        fuera = (puntos["Área"] == area).to_numpy() & ok
+        dentro = ~(puntos["Área"] == area).to_numpy() & ok
+        if fuera.sum() == 0 or dentro.sum() < 8:
+            continue
+        p, c = _referencias(x[dentro], y[dentro])
+        est = np.clip((x[fuera] - p) / (c - p), 0, 1)
+        por_area.append({"Área": area, "Puntos": int(fuera.sum()),
+                         "Error en esta área sin usar sus puntos (% de copa)": round(
+                             float(np.mean(np.abs(est - y[fuera])) * 100), 1)})
+    validacion = pd.DataFrame(por_area)
+    cal.update(tipo="regional", areas=int(puntos.loc[ok, "Área"].nunique()), validacion=validacion,
+               error_validacion=(float(validacion.iloc[:, 2].mean()) if len(validacion) else float("nan")))
+    return cal
 
 
 # ── Salidas ──────────────────────────────────────────────────────────────────
@@ -616,8 +697,13 @@ def mapa(resultado, titulo="Coberturas por densidad de dosel"):
               loc="upper left", bbox_to_anchor=(1.01, 1), fontsize=7, frameon=False)
     p, c = resultado["extremos"]
     cal = resultado.get("calibracion")
-    cal_txt = (f"\nCalibrado con {cal['n']} puntos de control · error medio {cal['error_medio']:.0f} % de copa"
-               if cal else "")
+    if cal and cal.get("tipo") == "regional":
+        cal_txt = (f"\nCalibración regional: {cal['n']} puntos de control en {cal['areas']} áreas · error en un área "
+                   f"nueva {cal['error_validacion']:.0f} % de copa")
+    elif cal:
+        cal_txt = f"\nCalibrado con {cal['n']} puntos de control · error medio {cal['error_medio']:.0f} % de copa"
+    else:
+        cal_txt = ""
     ax.set_title(f"{titulo}\nNDVI pasto {p:.2f} y copa {c:.2f} · ventana de {resultado['ventana_m']} m · "
                  f"unidad mínima {UMC_HA:g} ha{cal_txt}".replace(".", ","),
                  fontsize=10, fontweight="bold")

@@ -55,6 +55,19 @@ def _capas(wkb):
     return dosel.capas_gee(_wkb.loads(wkb))
 
 
+@st.cache_data(show_spinner=False, max_entries=2)
+def _regional(huella):
+    """Calibración regional con los puntos guardados en el repo (se recalcula si cambian los archivos)."""
+    puntos = dosel.cargar_calibraciones()
+    return dosel.calibracion_regional(puntos, dosel.ndvi_puntos_gee(puntos))
+
+
+def _huella_calibraciones():
+    import hashlib
+    df = dosel.cargar_calibraciones()
+    return df, hashlib.sha1(df.to_csv(index=False).encode("utf-8")).hexdigest()
+
+
 def render():
     st.markdown("#### Área a analizar")
     st.caption("Sube el polígono del área (KMZ, KML, shapefile en ZIP o GeoJSON). Para la prueba, usa el predio "
@@ -64,6 +77,15 @@ def render():
                            type=["kmz", "kml", "zip", "geojson", "json"], key="dosel_ref")
     dren = st.file_uploader("Drenajes (opcional): capa de drenajes del IGAC (líneas). Sin ella se usa MERIT Hydro",
                             type=["kmz", "kml", "zip", "geojson", "json"], key="dosel_dren")
+    guardados, huella = _huella_calibraciones()
+    opciones = ["Automáticas de la zona"]
+    if len(guardados) >= 15:
+        opciones.insert(0, f"Calibración regional ({len(guardados)} puntos de control en "
+                           f"{guardados['Área'].nunique()} áreas)")
+    referencias = st.radio("Referencias de NDVI (pasto sin árboles y copa cerrada)", opciones, horizontal=True,
+                           help="La regional usa todos los puntos de control fotointerpretados que están guardados en "
+                                "la app. Las automáticas separan pasto y copa en la misma zona. Si subes una "
+                                "plantilla llena más abajo, manda la de tu área.")
     ventana = st.select_slider("Ventana para calcular la densidad de dosel", options=[30, 50, 70, 90], value=50,
                                format_func=lambda v: f"{v} m")
     with st.expander("Ajuste fino (calibración)"):
@@ -93,8 +115,18 @@ def render():
                 if dren is not None:
                     lineas = dosel.drenajes_de_lineas(leer_poligonos(
                         dren.getvalue(), dren.name, ("LineString", "MultiLineString", "Polygon", "MultiPolygon")))
-                res = dosel.analizar(geom, ventana, ndvi_pasto or None, ndvi_copa or None, capas=_capas(geom.wkb),
+                cal = None
+                if referencias.startswith("Calibración regional") and not (ndvi_pasto or ndvi_copa):
+                    try:
+                        cal = _regional(huella)
+                    except Exception as e:
+                        st.warning(f"No se pudo usar la calibración regional ({e}); se usan las referencias "
+                                   "automáticas de la zona.")
+                res = dosel.analizar(geom, ventana, ndvi_pasto or (cal and cal["pasto"]) or None,
+                                     ndvi_copa or (cal and cal["copa"]) or None, capas=_capas(geom.wkb),
                                      drenajes=lineas, upa_min_km2=upa)
+                if cal:
+                    res["calibracion"] = cal
             referencia = columna = None
             if ref is not None:
                 referencia, columna = dosel.preparar_referencia(leer_poligonos(ref.getvalue(), ref.name))
@@ -120,6 +152,16 @@ def render():
                        f"Puntos_control_{nombre}.kmz", "application/vnd.google-earth.kmz")
     k2.download_button("📝 Plantilla para anotar la copa (Excel)", dosel.plantilla_puntos(puntos),
                        f"Puntos_control_{nombre}.xlsx")
+    cal_reg = res.get("calibracion")
+    if cal_reg and cal_reg.get("tipo") == "regional":
+        st.info(f"Este resultado usa la **calibración regional**: {cal_reg['n']} puntos de control en "
+                f"{cal_reg['areas']} áreas, error medio {cal_reg['error_medio']:.0f} % de copa. Probada en un área "
+                f"que no se usó para ajustarla, el error es de {cal_reg['error_validacion']:.0f} % de copa.")
+        with st.expander("Validación por área"):
+            st.dataframe(cal_reg["validacion"], hide_index=True, width="stretch")
+            st.caption("Cada fila: se ajusta con los puntos de las demás áreas y se mide el error en esta. Es lo "
+                       "que se esperaría en un área nueva sin puntos propios. Para sumar tus puntos a la "
+                       "calibración regional, envía la plantilla llena para guardarla en la app.")
     llena = st.file_uploader("Plantilla llena (Excel o CSV)", type=["xlsx", "csv"], key="dosel_puntos")
     if llena is not None:
         try:
@@ -128,6 +170,7 @@ def render():
                                  capas=(res["capas"], res["transform"]), drenajes=res["drenajes"],
                                  fuente_drenajes=res["fuente_drenajes"])
             res["calibracion"] = cal
+            st.markdown("**Calibración con tu plantilla** (reemplaza a la regional o automática en esta área)")
             m1, m2, m3 = st.columns(3)
             m1.metric("Puntos usados", cal["n"])
             m2.metric("Error medio", f"{cal['error_medio']:.0f} % de copa")
@@ -151,6 +194,12 @@ def _texto_calibracion(res):
     cal = res.get("calibracion")
     if not cal:
         return ("\n   Referencias de NDVI automáticas: sin calibrar con puntos de control.\n")
+    if cal.get("tipo") == "regional":
+        return (f"\n   **Calibración regional:** las referencias de NDVI se ajustaron por mínimos cuadrados a la copa "
+                f"estimada por fotointerpretación en {cal['n']} parcelas de {dosel.LADO_PARCELA_M} × "
+                f"{dosel.LADO_PARCELA_M} m de {cal['areas']} áreas; error medio {cal['error_medio']:.0f} % de copa y, "
+                f"validado dejando fuera un área a la vez, {cal['error_validacion']:.0f} % de copa en un área "
+                "nueva.\n")
     return (f"\n   **Calibración:** las referencias de NDVI se ajustaron por mínimos cuadrados a la copa estimada por "
             f"fotointerpretación en {cal['n']} parcelas de {dosel.LADO_PARCELA_M} × {dosel.LADO_PARCELA_M} m "
             f"repartidas por tramos de NDVI; error medio {cal['error_medio']:.0f} % de copa, R² "
@@ -193,11 +242,20 @@ def _mostrar_resultado(res, comp, nombre):
             comp["matriz"].to_excel(w, sheet_name="Comparación")
         if res.get("calibracion"):
             cal = res["calibracion"]
-            pd.DataFrame({"Dato": ["Puntos de control", "NDVI de pasto sin árboles", "NDVI de copa cerrada",
-                                   "Error medio (% de copa)", "R²"],
-                          "Valor": [cal["n"], cal["pasto"], cal["copa"], round(cal["error_medio"], 1),
-                                    round(cal["r2"], 2)]}).to_excel(w, sheet_name="Calibración", index=False)
-            cal["detalle"].to_excel(w, sheet_name="Calibración", index=False, startrow=7)
+            datos = {"Tipo": "Regional" if cal.get("tipo") == "regional" else "Con la plantilla del área",
+                     "Puntos de control": cal["n"], "NDVI de pasto sin árboles": cal["pasto"],
+                     "NDVI de copa cerrada": cal["copa"], "Error medio (% de copa)": round(cal["error_medio"], 1),
+                     "R²": round(cal["r2"], 2)}
+            if cal.get("tipo") == "regional":
+                datos.update({"Áreas": cal["areas"],
+                              "Error en un área nueva (% de copa)": round(cal["error_validacion"], 1)})
+            pd.DataFrame({"Dato": list(datos), "Valor": list(datos.values())}).to_excel(
+                w, sheet_name="Calibración", index=False)
+            fila = len(datos) + 3
+            if cal.get("tipo") == "regional" and len(cal["validacion"]):
+                cal["validacion"].to_excel(w, sheet_name="Calibración", index=False, startrow=fila)
+                fila += len(cal["validacion"]) + 3
+            cal["detalle"].to_excel(w, sheet_name="Calibración", index=False, startrow=fila)
     d2.download_button("📊 Tabla (Excel)", xl.getvalue(), f"Coberturas_dosel_{nombre}.xlsx")
     with st.expander("Método y fuentes"):
         st.markdown(f"""

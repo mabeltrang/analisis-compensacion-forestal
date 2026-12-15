@@ -510,6 +510,23 @@ def test_calibracion_con_puntos_de_control():
         dosel.calibrar(capas, t, obs.head(5))
 
 
+def test_calibracion_regional_con_los_puntos_guardados():
+    """Los puntos del repo se leen todos; el ajuste regional se valida dejando fuera un área a la vez."""
+    import numpy as np
+    from core import dosel
+    pts = dosel.cargar_calibraciones()
+    assert len(pts) >= 90 and pts["Área"].nunique() >= 3
+    assert pts[dosel.COL_COPA].between(0, 100).all() and pts["Latitud"].between(-5, 14).all()
+    # NDVI simulado: lo que daría un satélite con pasto 0,35 y copa 0,80, más ruido
+    rng = np.random.default_rng(2)
+    x = 0.35 + pts[dosel.COL_COPA].to_numpy() / 100 * 0.45 + rng.normal(0, 0.02, len(pts))
+    x[0] = np.nan                                                    # un punto sin imagen
+    cal = dosel.calibracion_regional(pts, x)
+    assert cal["tipo"] == "regional" and cal["n"] == len(pts) - 1 and cal["areas"] == pts["Área"].nunique()
+    assert abs(cal["pasto"] - 0.35) < 0.03 and abs(cal["copa"] - 0.80) < 0.04
+    assert len(cal["validacion"]) == pts["Área"].nunique() and cal["error_validacion"] < 10
+
+
 def test_reglas_de_bosque_area_minima_y_galeria():
     import numpy as np
     from rasterio.transform import from_origin
