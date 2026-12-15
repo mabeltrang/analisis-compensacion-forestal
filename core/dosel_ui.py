@@ -86,8 +86,13 @@ def render():
                            help="La regional usa todos los puntos de control fotointerpretados que están guardados en "
                                 "la app. Las automáticas separan pasto y copa en la misma zona. Si subes una "
                                 "plantilla llena más abajo, manda la de tu área.")
-    ventana = st.select_slider("Ventana para calcular la densidad de dosel", options=[30, 50, 70, 90], value=50,
-                               format_func=lambda v: f"{v} m")
+    ventana = st.select_slider(
+        "Tamaño de la unidad en que se mide la copa (ventana)", options=[30, 50, 70, 90, 110, 150], value=50,
+        format_func=lambda v: f"{v} m (≈ {v * v / 10_000:.2f} ha)".replace(".", ","),
+        help="El % de copa de Corine se mide sobre la unidad delimitada. Ventanas pequeñas separan cada grupo de "
+             "árboles de su claro; ventanas grandes promedian el potrero completo y dan unidades más grandes y "
+             "homogéneas. 50 m es la unidad mínima de un mapa 1:10.000; 110–150 m se parece a delimitar a ojo "
+             "potreros de una a dos hectáreas.")
     with st.expander("Ajuste fino (calibración)"):
         st.caption("La fracción de copa sale de comparar el NDVI de cada celda con el de un pasto sin árboles y el "
                    "de una copa cerrada. Por defecto se toman de la misma zona. Si da más árboles de los que hay en "

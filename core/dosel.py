@@ -127,13 +127,13 @@ def capas_gee(geom, escala=ESCALA_M):
 
 # ── Clasificación local ──────────────────────────────────────────────────────
 def media_movil(a, r):
-    """Media en una ventana cuadrada de (2r+1) celdas por lado (bordes repetidos)."""
-    p = np.pad(a.astype("float32"), r, mode="edge")
-    s = np.zeros(a.shape, dtype="float32")
-    for dy in range(2 * r + 1):
-        for dx in range(2 * r + 1):
-            s += p[dy:dy + a.shape[0], dx:dx + a.shape[1]]
-    return s / (2 * r + 1) ** 2
+    """Media en una ventana cuadrada de (2r+1) celdas por lado (bordes repetidos), con sumas acumuladas."""
+    k = 2 * r + 1
+    p = np.pad(a.astype("float64"), r, mode="edge")
+    c = np.zeros((p.shape[0] + 1, p.shape[1] + 1))
+    c[1:, 1:] = p.cumsum(0).cumsum(1)
+    s = c[k:, k:] - c[:-k, k:] - c[k:, :-k] + c[:-k, :-k]
+    return (s / k ** 2).astype("float32")
 
 
 def ampliar(a, f, lineal=True):
