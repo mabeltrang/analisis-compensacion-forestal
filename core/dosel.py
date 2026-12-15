@@ -2,14 +2,15 @@
 """
 Coberturas por densidad de dosel (Google Earth Engine).
 
-Método (el mismo de la fotointerpretación por densidad de copas):
-1. Árboles: celdas de 10 m con altura de dosel ≥ 5 m en el mapa global de altura de dosel 2020 de ETH Zürich
-   (Lang et al., 2023, Sentinel-2 + GEDI). Las celdas con pérdida de bosque de Hansen en 2021 o después dejan de
-   contar como árbol, para no mostrar bosque que ya se taló.
-2. Densidad de dosel: % de celdas con árboles en una ventana móvil (por defecto 50 m).
-3. Clases por densidad con los cortes de CORINE Land Cover para Colombia: < 10, 10–30, 30–50, 50–70 y ≥ 70 %.
+Método (el mismo de la fotointerpretación por densidad de copas, con la fracción de copa medida por satélite):
+1. Imagen: mediana de Sentinel-2 de época seca (enero a marzo de 2024, 2025 y 2026), sin nubes (Cloud Score+).
+   En época seca el pasto se seca y las copas siguen verdes: es cuando más se diferencian.
+2. Fracción de copa de cada celda de 10 m por mezcla lineal del NDVI entre dos extremos: pasto sin árboles y copa
+   cerrada, tomados de la misma zona (percentiles 5 y 95 del NDVI) o fijados a mano para calibrar.
+3. Densidad de dosel: fracción media de copa en una ventana móvil (por defecto 50 m).
+4. Clases por densidad con los cortes de CORINE Land Cover para Colombia: < 10, 10–30, 30–50, 50–70 y ≥ 70 %.
    Agua, zonas urbanas y cultivos se toman de ESA WorldCover.
-4. La densidad se interpola a celdas de 3–5 m para que los límites sigan sus curvas; unidad mínima de 0,25 ha
+5. La densidad se interpola a celdas de 2–5 m para que los límites sigan sus curvas; unidad mínima de 0,25 ha
    (mapa 1:10.000).
 """
 import io
@@ -19,10 +20,13 @@ import geopandas as gpd
 import numpy as np
 import pandas as pd
 
-ALTURA_DOSEL = "users/nlang/ETH_GlobalCanopyHeight_2020_10m_v1"
-HANSEN = "UMD/hansen/global_forest_change_2025_v1_13"
+S2 = "COPERNICUS/S2_SR_HARMONIZED"
+CLOUD_SCORE = "GOOGLE/CLOUD_SCORE_PLUS/V1/S2_HARMONIZED"
 WORLDCOVER = "ESA/WorldCover/v200"
-ALTURA_ARBOL_M = 5
+EPOCA_SECA = ("2024-01-01", "2026-04-01", 1, 3)      # desde, hasta, mes inicial, mes final
+MARGEN_CELDAS = 30                                   # 300 m alrededor: entra a los percentiles del NDVI
+NDVI_LIMITES_PASTO = (0.10, 0.50)
+NDVI_LIMITES_COPA = (0.60, 0.92)
 ESCALA_M = 10
 CORTES = (10, 30, 50, 70)
 UMC_HA = 0.25
@@ -37,8 +41,8 @@ CLASES = {   # código: (cobertura, criterio, color)
     8: ("Agua y áreas húmedas", "ESA WorldCover", "#2c7fb8"),
 }
 _ESA = {40: 6, 50: 7, 80: 8, 90: 8}
-FUENTE = ("Altura de dosel 2020: Lang et al. (2023), ETH Zürich, 10 m · Pérdida de bosque: Hansen et al. (2013) "
-          "v1.13 · Agua, urbano y cultivos: ESA WorldCover 2021")
+FUENTE = ("Fracción de copa: Sentinel-2 (ESA Copernicus), mediana de época seca ene–mar 2024–2026, 10 m, nubes con "
+          "Cloud Score+ · Agua, urbano y cultivos: ESA WorldCover 2021")
 
 
 # ── Earth Engine ─────────────────────────────────────────────────────────────
@@ -69,21 +73,30 @@ def _pixeles(ee, img, bounds, paso, lado=1500, hilos=4):
 
 def capas_gee(geom, escala=ESCALA_M):
     """
-    Por celda de `escala` m sobre la caja de `geom` (con margen): altura de dosel 2020 (m), si se taló después de
-    2020 (Hansen) y la clase ESA usada (agua, urbano, cultivos). Devuelve (dict de arreglos, transformación afín).
+    Por celda de `escala` m sobre la caja de `geom` (con margen): NDVI de época seca ×250, color natural (r, g, b) y
+    la clase ESA usada (agua, urbano, cultivos). Devuelve (dict de arreglos, transformación afín).
     """
     from rasterio.transform import from_origin
     from core import aee
     ee = aee._ee()
     paso = escala / 111_320
-    altura = ee.Image(ALTURA_DOSEL).select(0).unmask(0).min(255).round().toUint8().rename("altura")
-    talada = ee.Image(HANSEN).select("lossyear").gte(21).unmask(0).toUint8().rename("talada")
+    x0, y0, x1, y1 = geom.bounds
+    m = MARGEN_CELDAS * paso
+    caja = ee.Geometry.Rectangle([x0 - m, y0 - m, x1 + m, y1 + m])
+    desde, hasta, mes0, mes1 = EPOCA_SECA
+    s2 = (ee.ImageCollection(S2).filterBounds(caja).filterDate(desde, hasta)
+          .filter(ee.Filter.calendarRange(mes0, mes1, "month"))
+          .linkCollection(ee.ImageCollection(CLOUD_SCORE), ["cs_cdf"])
+          .map(lambda im: im.updateMask(im.select("cs_cdf").gte(0.6)))
+          .select(["B2", "B3", "B4", "B8"]).median())
+    ndvi = s2.normalizedDifference(["B8", "B4"]).max(0).multiply(250).round().unmask(0).toUint8().rename("ndvi")
+    rgb = (s2.select(["B4", "B3", "B2"], ["r", "g", "b"]).divide(1800).pow(0.8).multiply(255).min(255).round()
+           .unmask(0).toUint8())
     esa = (ee.ImageCollection(WORLDCOVER).first().select("Map")
            .remap(list(_ESA), list(_ESA.values()), 0).toUint8().rename("esa"))
-    x0, y0, x1, y1 = geom.bounds
-    m = 6 * paso                                       # margen: la densidad del borde mira también afuera
-    arr = _pixeles(ee, altura.addBands(talada).addBands(esa), (x0 - m, y0 - m, x1 + m, y1 + m), paso)
-    return {n: np.asarray(arr[n]) for n in ("altura", "talada", "esa")}, from_origin(x0 - m, y1 + m, paso, paso)
+    arr = _pixeles(ee, ndvi.addBands(rgb).addBands(esa), (x0 - m, y0 - m, x1 + m, y1 + m), paso)
+    capas = {n: np.asarray(arr[n]) for n in ("ndvi", "r", "g", "b", "esa")}
+    return capas, from_origin(x0 - m, y1 + m, paso, paso)
 
 
 # ── Clasificación local ──────────────────────────────────────────────────────
@@ -114,7 +127,23 @@ def ampliar(a, f, lineal=True):
     return filas[:, x0] * (1 - wx) + filas[:, x1] * wx
 
 
-def clasificar(capas, transform, ventana_m=50, altura_min=ALTURA_ARBOL_M, escala=ESCALA_M, umc_ha=UMC_HA):
+def extremos_ndvi(capas, ndvi_pasto=None, ndvi_copa=None):
+    """NDVI de pasto sin árboles y de copa cerrada: percentiles 5 y 95 de la zona, dentro de límites razonables."""
+    v = capas["ndvi"][capas["ndvi"] > 0] / 250
+    p5, p95 = (np.percentile(v, [5, 95]) if v.size else (0.3, 0.85))
+    pasto = ndvi_pasto or float(np.clip(p5, *NDVI_LIMITES_PASTO))
+    copa = ndvi_copa or float(np.clip(p95, *NDVI_LIMITES_COPA))
+    if copa - pasto < 0.15:
+        copa = pasto + 0.15
+    return round(pasto, 2), round(copa, 2)
+
+
+def fraccion_copa(capas, ndvi_pasto, ndvi_copa):
+    """Fracción de copa (0–1) por celda, por mezcla lineal del NDVI entre los dos extremos."""
+    return np.clip((capas["ndvi"] / 250 - ndvi_pasto) / (ndvi_copa - ndvi_pasto), 0, 1).astype("float32")
+
+
+def clasificar(capas, transform, ventana_m=50, extremos=None, escala=ESCALA_M, umc_ha=UMC_HA):
     """
     Clase de cobertura por celda. La densidad de dosel se interpola a celdas de 3–5 m antes de cortar las clases:
     así los límites siguen las curvas de densidad y no la escalera de los píxeles de 10 m.
@@ -122,9 +151,9 @@ def clasificar(capas, transform, ventana_m=50, altura_min=ALTURA_ARBOL_M, escala
     """
     from affine import Affine
     from rasterio import features
-    arbol = (capas["altura"] >= altura_min) & (capas["talada"] == 0)
+    extremos = extremos or extremos_ndvi(capas)
     r = max(1, round((ventana_m / escala - 1) / 2))
-    densidad = media_movil(arbol, r) * 100
+    densidad = media_movil(fraccion_copa(capas, *extremos), r) * 100
     f = 5 if densidad.size <= 400_000 else 3 if densidad.size <= 1_500_000 else 2
     densidad = ampliar(densidad, f)
     clase = (np.digitize(densidad, CORTES) + 1).astype("uint8")
@@ -193,12 +222,17 @@ def tabla(gdf):
     return pd.DataFrame(filas, columns=["Cobertura", "Criterio", "Área (ha)", "%"])
 
 
-def analizar(geom, ventana_m=50, altura_min=ALTURA_ARBOL_M, capas=None):
-    """Todo el análisis sobre un polígono: clases, polígonos y tabla (`capas` = capas_gee ya descargadas)."""
+def analizar(geom, ventana_m=50, ndvi_pasto=None, ndvi_copa=None, capas=None):
+    """
+    Todo el análisis sobre un polígono: clases, polígonos y tabla (`capas` = capas_gee ya descargadas). Los
+    extremos de NDVI salen de la zona salvo que se fijen a mano.
+    """
     capas, transform = capas or capas_gee(geom)
-    clase, fino = clasificar(capas, transform, ventana_m, altura_min)
+    extremos = extremos_ndvi(capas, ndvi_pasto, ndvi_copa)
+    clase, fino = clasificar(capas, transform, ventana_m, extremos)
     gdf = poligonizar(clase, fino, recorte=geom)
-    return {"poligonos": gdf, "tabla": tabla(gdf), "geom": geom, "ventana_m": ventana_m, "altura_min": altura_min}
+    return {"poligonos": gdf, "tabla": tabla(gdf), "geom": geom, "ventana_m": ventana_m, "extremos": extremos,
+            "capas": capas, "transform": transform}
 
 
 # ── Comparación con una clasificación de referencia (p. ej. fotointerpretación a 0,5 m) ──
@@ -280,8 +314,9 @@ def mapa(resultado, titulo="Coberturas por densidad de dosel"):
     presentes = sorted(gdf["codigo"].unique()) if not gdf.empty else []
     ax.legend(handles=[Patch(color=CLASES[c][2], label=f"{CLASES[c][0]} ({CLASES[c][1]})") for c in presentes],
               loc="upper left", bbox_to_anchor=(1.01, 1), fontsize=7, frameon=False)
-    ax.set_title(f"{titulo}\nÁrboles ≥ {resultado.get('altura_min', ALTURA_ARBOL_M)} m · ventana de "
-                 f"{resultado['ventana_m']} m · unidad mínima {UMC_HA:g} ha".replace(".", ","),
+    p, c = resultado["extremos"]
+    ax.set_title(f"{titulo}\nNDVI pasto {p:.2f} y copa {c:.2f} · ventana de {resultado['ventana_m']} m · "
+                 f"unidad mínima {UMC_HA:g} ha".replace(".", ","),
                  fontsize=10, fontweight="bold")
     ax.tick_params(labelsize=6)
     ax.ticklabel_format(useOffset=False, style="plain")
@@ -290,6 +325,31 @@ def mapa(resultado, titulo="Coberturas por densidad de dosel"):
     fig.text(0.01, 0.01, FUENTE, fontsize=5.5, color="#555")
     buf = io.BytesIO()
     fig.savefig(buf, format="png", dpi=200, bbox_inches="tight")
+    plt.close(fig)
+    return buf.getvalue()
+
+
+def imagen_satelite(resultado):
+    """PNG: color natural de Sentinel-2 (época seca) y fracción de copa, lado a lado, con el área analizada."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    capas, t, geom = resultado["capas"], resultado["transform"], resultado["geom"]
+    h, w = capas["ndvi"].shape
+    ext = (t.c, t.c + w * t.a, t.f + h * t.e, t.f)
+    rgb = np.dstack([capas["r"], capas["g"], capas["b"]])
+    frac = fraccion_copa(capas, *resultado["extremos"]) * 100
+    fig, (a1, a2) = plt.subplots(1, 2, figsize=(11, 5.5))
+    a1.imshow(rgb, extent=ext, interpolation="nearest")
+    im = a2.imshow(frac, extent=ext, cmap="YlGn", vmin=0, vmax=100, interpolation="nearest")
+    fig.colorbar(im, ax=a2, fraction=0.04, label="Fracción de copa (%)")
+    for a, tit in ((a1, "Sentinel-2, época seca (color natural, 10 m)"), (a2, "Fracción de copa por celda de 10 m")):
+        gpd.GeoSeries([geom], crs=4326).boundary.plot(ax=a, color="red", linewidth=1.2)
+        a.set_title(tit, fontsize=9, fontweight="bold")
+        a.set_xticks([])
+        a.set_yticks([])
+    buf = io.BytesIO()
+    fig.savefig(buf, format="png", dpi=150, bbox_inches="tight")
     plt.close(fig)
     return buf.getvalue()
 

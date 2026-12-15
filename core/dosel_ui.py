@@ -60,10 +60,15 @@ def render():
     area = st.file_uploader("Polígono del área", type=["kmz", "kml", "zip", "geojson", "json"], key="dosel_area")
     ref = st.file_uploader("Clasificación de referencia (opcional): polígonos con la clase de densidad de dosel",
                            type=["kmz", "kml", "zip", "geojson", "json"], key="dosel_ref")
-    c1, c2 = st.columns(2)
-    ventana = c1.select_slider("Ventana para calcular la densidad de dosel", options=[30, 50, 70, 90], value=50,
+    ventana = st.select_slider("Ventana para calcular la densidad de dosel", options=[30, 50, 70, 90], value=50,
                                format_func=lambda v: f"{v} m")
-    altura = c2.slider("Altura mínima para contar como árbol", 3, 10, dosel.ALTURA_ARBOL_M, format="%d m")
+    with st.expander("Ajuste fino (calibración)"):
+        st.caption("La fracción de copa sale de comparar el NDVI de cada celda con el de un pasto sin árboles y el "
+                   "de una copa cerrada. Por defecto se toman de la misma zona; si el resultado da más bosque del "
+                   "que hay, sube el NDVI de copa cerrada; si da menos, bájalo. Deja 0 para automático.")
+        c1, c2 = st.columns(2)
+        ndvi_pasto = c1.number_input("NDVI de pasto sin árboles", 0.0, 0.6, 0.0, 0.02, format="%.2f")
+        ndvi_copa = c2.number_input("NDVI de copa cerrada", 0.0, 0.95, 0.0, 0.02, format="%.2f")
     if not st.button("Analizar coberturas", type="primary", disabled=area is None):
         if "dosel_res" not in st.session_state:
             return
@@ -75,8 +80,8 @@ def render():
             if ha > MAX_HA:
                 st.error(f"El área tiene {ha:,.0f} ha; la prueba admite hasta {MAX_HA:,} ha.".replace(",", "."))
                 return
-            with st.spinner("Descargando altura de dosel y clasificando…"):
-                res = dosel.analizar(geom, ventana, altura, capas=_capas(geom.wkb))
+            with st.spinner("Descargando Sentinel-2 de época seca y clasificando…"):
+                res = dosel.analizar(geom, ventana, ndvi_pasto or None, ndvi_copa or None, capas=_capas(geom.wkb))
             comp = None
             if ref is not None:
                 referencia, columna = dosel.preparar_referencia(leer_poligonos(ref.getvalue(), ref.name))
@@ -90,6 +95,11 @@ def render():
     st.markdown("#### Resultado")
     st.image(dosel.mapa(res, f"Coberturas por densidad de dosel · {nombre}"), width="stretch")
     st.dataframe(res["tabla"], hide_index=True, width="stretch")
+    p, c = res["extremos"]
+    st.caption(f"NDVI usado: pasto sin árboles {p:.2f} · copa cerrada {c:.2f}".replace(".", ","))
+    with st.expander("Lo que ve el satélite (para revisar)", expanded=True):
+        st.image(dosel.imagen_satelite(res), width="stretch")
+        st.caption("Si los árboles no se distinguen en la imagen de la izquierda, el método no los puede contar.")
     if comp is not None:
         st.markdown("#### Comparación con la referencia")
         if comp["total"] == 0:
@@ -113,12 +123,13 @@ def render():
     d2.download_button("📊 Tabla (Excel)", xl.getvalue(), f"Coberturas_dosel_{nombre}.xlsx")
     with st.expander("Método y fuentes"):
         st.markdown(f"""
-1. **Árboles:** celdas de 10 m con altura de dosel ≥ {res['altura_min']} m en el mapa global de altura de dosel
-   2020 de ETH Zürich (Lang et al., 2023), estimado con Sentinel-2 y lidar GEDI. Las celdas con pérdida de bosque
-   de Hansen en 2021 o después no cuentan como árbol.
-2. **Densidad de dosel:** % de celdas con árboles en una ventana de {res['ventana_m']} m.
-3. **Clases:** cortes de densidad de la leyenda CORINE Land Cover para Colombia (< 10, 10–30, 30–50, 50–70 y
-   ≥ 70 %). Agua, zonas urbanas y cultivos vienen de ESA WorldCover 2021.
+1. **Imagen:** mediana de Sentinel-2 de época seca (enero a marzo de 2024 a 2026), sin nubes (Cloud Score+). En
+   época seca el pasto se seca y las copas siguen verdes.
+2. **Fracción de copa** de cada celda de 10 m por mezcla lineal del NDVI entre pasto sin árboles
+   ({res['extremos'][0]:.2f}) y copa cerrada ({res['extremos'][1]:.2f}).
+3. **Densidad de dosel:** fracción media de copa en una ventana de {res['ventana_m']} m, cortada en las clases de
+   la leyenda CORINE Land Cover para Colombia (< 10, 10–30, 30–50, 50–70 y ≥ 70 %). Agua, zonas urbanas y
+   cultivos vienen de ESA WorldCover 2021.
 4. **Unidad mínima:** {dosel.UMC_HA:g} ha (mapa 1:10.000), con bordes suavizados.
 
 Es una clasificación preliminar: delimita bien manchas de densidad de árboles, pero no reemplaza la

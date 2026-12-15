@@ -403,14 +403,15 @@ def test_coberturas_a_detalle_10m_homologadas_a_clc():
 
 
 def _capas_dosel():
-    """Área de 600 × 600 m: mitad oeste sin árboles, este con árboles en el 80 % de las celdas, un árbol suelto."""
+    """Área de 600 × 600 m: oeste en pasto (NDVI 0,30); este con copa (NDVI 0,85) en el 80 % de las celdas."""
     import numpy as np
-    alt = np.zeros((60, 60), dtype="uint8")
-    alt[:, 30:] = 12
-    alt[::5, 30:] = 0
-    alt[20, 10] = 9                                   # árbol suelto en el pasto: no alcanza la unidad mínima
-    cero = np.zeros_like(alt)
-    return {"altura": alt, "talada": cero, "esa": cero}
+    ndvi = np.full((60, 60), 0.30)
+    ndvi[:, 30:] = 0.85
+    ndvi[::5, 30:] = 0.30
+    ndvi[20, 10] = 0.85                               # árbol suelto en el pasto: no alcanza la unidad mínima
+    ndvi = np.round(ndvi * 250).astype("uint8")
+    cero = np.zeros_like(ndvi)
+    return {"ndvi": ndvi, "r": cero, "g": cero, "b": cero, "esa": cero}
 
 
 def test_coberturas_por_densidad_de_dosel():
@@ -421,6 +422,7 @@ def test_coberturas_por_densidad_de_dosel():
     capas = _capas_dosel()
     transform = from_origin(-75.4, 9.1, paso, paso)
     geom = box(-75.4, 9.1 - 60 * paso, -75.4 + 60 * paso, 9.1)
+    assert dosel.extremos_ndvi(capas) == (0.3, 0.85)
     clase, fino = dosel.clasificar(capas, transform, ventana_m=50)
     assert clase.shape == (300, 300) and fino.a == pytest.approx(paso / 5)
     assert clase[150, 25] == 1 and clase[150, 275] == 5 and clase[101, 51] == 1
@@ -428,13 +430,15 @@ def test_coberturas_por_densidad_de_dosel():
     t = res["tabla"].set_index("Cobertura")
     assert t.loc["Total", "Área (ha)"] == pytest.approx(36, rel=0.03)
     assert t.loc["Bosque denso o de galería", "Área (ha)"] > 12
-    # talado después de 2020: ya no es bosque
-    capas["talada"][:, 30:] = 1
-    assert (dosel.clasificar(capas, transform, 50)[0] == 1).all()
+    # copa cerrada fijada más alta (calibración): el este baja de clase
+    res2 = dosel.analizar(geom, 50, ndvi_copa=0.95, capas=(capas, transform))
+    t2 = res2["tabla"].set_index("Cobertura")["Área (ha)"]
+    assert res2["extremos"] == (0.3, 0.95) and t2.get("Bosque denso o de galería", 0) < 3
+    assert t2["Vegetación secundaria o bosque abierto"] > 12
     with zipfile.ZipFile(io.BytesIO(dosel.kmz(res))) as z:
         kml = z.read("doc.kml").decode("utf-8")
     assert "Bosque denso o de galería · dosel ≥ 70 %" in kml and 'id="d5"' in kml
-    assert dosel.mapa(res)[:4] == b"\x89PNG"
+    assert dosel.mapa(res)[:4] == b"\x89PNG" and dosel.imagen_satelite(res)[:4] == b"\x89PNG"
 
 
 def test_comparacion_con_referencia_de_dosel():
