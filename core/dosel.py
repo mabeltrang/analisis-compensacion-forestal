@@ -41,6 +41,7 @@ UPA_MIN_KM2 = 1.0            # cuenca mínima para que MERIT Hydro marque un dre
 DRENAJE_BUFFER_M = 30        # franja a cada lado de un drenaje del IGAC
 ESCALA_M = 10
 CORTES = (30, 50, 70)
+UMBRAL_ARBOLADO = 30         # CLC Colombia: pastos arbolados desde 30 % de árboles (ajustable como criterio del estudio)
 _CLASE_POR_TRAMO = np.array([1, 3, 4, 5], dtype="uint8")     # < 30, 30–50, 50–70, ≥ 70 %
 UMC_HA = 0.25
 CLASES = {   # código: (cobertura, criterio, color)
@@ -274,7 +275,14 @@ def _reglas_de_bosque(clase, t_fino, celda_m, drenajes=None):
     return clase
 
 
-def clasificar(capas, transform, ventana_m=50, extremos=None, escala=ESCALA_M, umc_ha=UMC_HA, drenajes=None):
+def criterio(c, umbral=UMBRAL_ARBOLADO):
+    """Texto del criterio de la clase, con el umbral de pastos arbolados usado."""
+    u = f"{umbral:g}"
+    return {1: f"árboles < {u} %", 3: f"árboles {u}–50 %", 6: f"ESA WorldCover, árboles < {u} %"}.get(c, CLASES[c][1])
+
+
+def clasificar(capas, transform, ventana_m=50, extremos=None, escala=ESCALA_M, umc_ha=UMC_HA, drenajes=None,
+               umbral=UMBRAL_ARBOLADO):
     """
     Clase de cobertura por celda. La densidad de dosel se interpola a celdas de 3–5 m antes de cortar las clases:
     así los límites siguen las curvas de densidad y no la escalera de los píxeles de 10 m.
@@ -287,9 +295,9 @@ def clasificar(capas, transform, ventana_m=50, extremos=None, escala=ESCALA_M, u
     densidad = media_movil(fraccion_copa(capas, *extremos), r) * 100
     f = 5 if densidad.size <= 400_000 else 3 if densidad.size <= 1_500_000 else 2
     densidad = ampliar(densidad, f)
-    clase = _CLASE_POR_TRAMO[np.digitize(densidad, CORTES)]
+    clase = _CLASE_POR_TRAMO[np.digitize(densidad, (umbral,) + CORTES[1:])]
     esa = ampliar(capas["esa"], f, lineal=False)
-    clase[(esa == 6) & (densidad < 30)] = 6
+    clase[(esa == 6) & (densidad < umbral)] = 6
     clase[esa == 7] = 7
     clase[esa == 8] = 8
     minimo = max(1, math.ceil(umc_ha * 10_000 / (escala / f) ** 2))
@@ -317,7 +325,7 @@ def _redondear(g):
     return r if r.is_valid else r.buffer(0)
 
 
-def poligonizar(clase, transform, recorte=None):
+def poligonizar(clase, transform, recorte=None, umbral=UMBRAL_ARBOLADO):
     """Clases → polígonos recortados al área (columnas «codigo», «Cobertura», «Criterio», «ha»)."""
     from rasterio import features
     from shapely.geometry import shape
@@ -339,7 +347,7 @@ def poligonizar(clase, transform, recorte=None):
     gdf["ha"] = gdf.to_crs(gdf.estimate_utm_crs()).area / 10_000
     gdf = gdf[gdf["ha"] >= 0.01]
     gdf["Cobertura"] = gdf["codigo"].map(lambda c: CLASES[c][0])
-    gdf["Criterio"] = gdf["codigo"].map(lambda c: CLASES[c][1])
+    gdf["Criterio"] = gdf["codigo"].map(lambda c: criterio(c, umbral))
     return gdf.reset_index(drop=True)
 
 
@@ -348,14 +356,15 @@ def tabla(gdf):
     if gdf.empty:
         return pd.DataFrame(columns=["Cobertura", "Criterio", "Área (ha)", "%"])
     t = gdf.groupby("codigo")["ha"].sum()
+    crit = gdf.groupby("codigo")["Criterio"].first()
     tot = t.sum()
-    filas = [[CLASES[c][0], CLASES[c][1], round(t[c], 2), round(t[c] / tot * 100, 1)] for c in ORDEN if c in t]
+    filas = [[CLASES[c][0], crit[c], round(t[c], 2), round(t[c] / tot * 100, 1)] for c in ORDEN if c in t]
     filas.append(["Total", "", round(tot, 2), 100.0])
     return pd.DataFrame(filas, columns=["Cobertura", "Criterio", "Área (ha)", "%"])
 
 
 def analizar(geom, ventana_m=50, ndvi_pasto=None, ndvi_copa=None, capas=None, drenajes=None,
-             upa_min_km2=UPA_MIN_KM2, fuente_drenajes=None):
+             upa_min_km2=UPA_MIN_KM2, fuente_drenajes=None, umbral=UMBRAL_ARBOLADO):
     """
     Todo el análisis sobre un polígono: clases, polígonos y tabla (`capas` = capas_gee ya descargadas). Los
     extremos de NDVI salen de la zona salvo que se fijen a mano. `drenajes`: franja de drenajes del IGAC; si no se
@@ -367,9 +376,10 @@ def analizar(geom, ventana_m=50, ndvi_pasto=None, ndvi_copa=None, capas=None, dr
                                  else f"MERIT Hydro (cuenca ≥ {upa_min_km2:g} km²)")
     if drenajes is None:
         drenajes = drenajes_merit(capas, transform, upa_min_km2)
-    clase, fino = clasificar(capas, transform, ventana_m, extremos, drenajes=drenajes)
-    gdf = poligonizar(clase, fino, recorte=geom)
+    clase, fino = clasificar(capas, transform, ventana_m, extremos, drenajes=drenajes, umbral=umbral)
+    gdf = poligonizar(clase, fino, recorte=geom, umbral=umbral)
     return {"poligonos": gdf, "tabla": tabla(gdf), "geom": geom, "ventana_m": ventana_m, "extremos": extremos,
+            "umbral": umbral,
             "capas": capas, "transform": transform, "drenajes": drenajes, "fuente_drenajes": fuente}
 
 
@@ -689,7 +699,8 @@ def mapa(resultado, titulo="Coberturas por densidad de dosel"):
     except Exception:
         ax.grid(alpha=0.25)
     presentes = [c for c in ORDEN if c in set(gdf["codigo"])] if not gdf.empty else []
-    h = [Patch(color=CLASES[c][2], label=f"{CLASES[c][0]} ({CLASES[c][1]})") for c in presentes]
+    u = resultado.get("umbral", UMBRAL_ARBOLADO)
+    h = [Patch(color=CLASES[c][2], label=f"{CLASES[c][0]} ({criterio(c, u)})") for c in presentes]
     if dren is not None and not dren.is_empty:
         h.append(Patch(facecolor="#4fc3f7", alpha=0.5, edgecolor="#0277bd", linestyle="--",
                        label=f"Drenajes: {resultado.get('fuente_drenajes', '')}"))
@@ -704,8 +715,11 @@ def mapa(resultado, titulo="Coberturas por densidad de dosel"):
         cal_txt = f"\nCalibrado con {cal['n']} puntos de control · error medio {cal['error_medio']:.0f} % de copa"
     else:
         cal_txt = ""
-    ax.set_title(f"{titulo}\nNDVI pasto {p:.2f} y copa {c:.2f} · ventana de {resultado['ventana_m']} m · "
-                 f"unidad mínima {UMC_HA:g} ha{cal_txt}".replace(".", ","),
+    ax.set_title(f"{titulo}\nNDVI pasto {p:.2f} y copa {c:.2f} · ventana de {resultado['ventana_m']} m · ".replace(
+                     ".", ",")
+                 + (f"unidad mínima {UMC_HA:g} ha"
+                  + (f"\nPastos arbolados desde {u:g} % de árboles (criterio del estudio; CLC: 30 %)"
+                     if u != UMBRAL_ARBOLADO else "") + cal_txt).replace(".", ","),
                  fontsize=10, fontweight="bold")
     ax.tick_params(labelsize=6)
     ax.ticklabel_format(useOffset=False, style="plain")
@@ -785,7 +799,8 @@ def kmz(resultado, nombre="Coberturas por densidad de dosel"):
                                      [_pm("Drenajes", d, "dren", escape(resultado.get("fuente_drenajes", "")))]))
     for c in [c for c in ORDEN if c in set(gdf["codigo"])]:
         d = gdf[gdf["codigo"] == c]
-        nom, crit, _ = CLASES[c]
+        nom = CLASES[c][0]
+        crit = criterio(c, resultado.get("umbral", UMBRAL_ARBOLADO))
         carpetas.append(_carpeta(f"{nom} · {crit} ({_coma(d['ha'].sum())} ha)", [
             _pm(nom, g, f"d{c}", f"{escape(nom)}<br>{escape(crit)}<br>Área: {_coma(ha)} ha"
                 + f"<br><small>{escape(FUENTE)}</small>") for g, ha in zip(d.geometry, d["ha"])], abierta=True))

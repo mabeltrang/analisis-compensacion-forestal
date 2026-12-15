@@ -527,6 +527,28 @@ def test_calibracion_regional_con_los_puntos_guardados():
     assert len(cal["validacion"]) == pts["Área"].nunique() and cal["error_validacion"] < 10
 
 
+def test_umbral_de_pastos_arbolados_ajustable():
+    """Bajar el umbral (criterio del estudio) pasa potreros con 20–30 % de árboles a pastos arbolados."""
+    import numpy as np
+    from rasterio.transform import from_origin
+    from shapely.geometry import box
+    from core import dosel
+    n = 100
+    copa = np.full((n, n), 0.22)                                   # potrero con 22 % de árboles
+    ndvi = np.round((0.35 + 0.45 * copa) * 250).astype("uint8")
+    ndvi[:5, :5] = round(0.8 * 250)
+    z = np.zeros((n, n), "uint8"); paso = 10 / 111_320
+    capas = ({"ndvi": ndvi, "r": z, "g": z, "b": z, "esa": z, "upa": z.astype("uint16")},
+             from_origin(-75.4, 9.1, paso, paso))
+    geom = box(-75.4 + 20 * paso, 9.1 - 90 * paso, -75.4 + 90 * paso, 9.1 - 20 * paso)
+    clc = dosel.analizar(geom, 50, 0.35, 0.80, capas=capas)
+    est = dosel.analizar(geom, 50, 0.35, 0.80, capas=capas, umbral=20)
+    assert set(clc["poligonos"]["codigo"]) == {1} and set(est["poligonos"]["codigo"]) == {3}
+    assert est["umbral"] == 20 and est["tabla"]["Criterio"].iloc[0] == "árboles 20–50 %"
+    assert "árboles 20–50 %" in __import__("zipfile").ZipFile(__import__("io").BytesIO(dosel.kmz(est))).read(
+        "doc.kml").decode("utf-8")
+
+
 def test_reglas_de_bosque_area_minima_y_galeria():
     import numpy as np
     from rasterio.transform import from_origin

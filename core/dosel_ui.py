@@ -86,6 +86,12 @@ def render():
                            help="La regional usa todos los puntos de control fotointerpretados que están guardados en "
                                 "la app. Las automáticas separan pasto y copa en la misma zona. Si subes una "
                                 "plantilla llena más abajo, manda la de tu área.")
+    umbral = st.select_slider(
+        "Pastos arbolados desde (% de árboles en la unidad)", options=[15, 20, 25, 30], value=30,
+        format_func=lambda v: f"{v} %" + (" (CLC Colombia)" if v == 30 else " (criterio del estudio)"),
+        help="La leyenda CLC Colombia (IDEAM, 2010) define pastos arbolados con árboles entre 30 y 50 % de la unidad. "
+             "Si la fotointerpretación del área muestra potreros con árboles dispersos que no llegan a 30 %, puedes "
+             "bajar el umbral; queda escrito en el mapa, el KMZ, la tabla y el método como criterio del estudio.")
     ventana = st.select_slider(
         "Tamaño de la unidad en que se mide la copa (ventana)", options=[30, 50, 70, 90, 110, 150], value=50,
         format_func=lambda v: f"{v} m (≈ {v * v / 10_000:.2f} ha)".replace(".", ","),
@@ -129,7 +135,7 @@ def render():
                                    "automáticas de la zona.")
                 res = dosel.analizar(geom, ventana, ndvi_pasto or (cal and cal["pasto"]) or None,
                                      ndvi_copa or (cal and cal["copa"]) or None, capas=_capas(geom.wkb),
-                                     drenajes=lineas, upa_min_km2=upa)
+                                     drenajes=lineas, upa_min_km2=upa, umbral=umbral)
                 if cal:
                     res["calibracion"] = cal
             referencia = columna = None
@@ -173,7 +179,7 @@ def render():
             cal = dosel.calibrar(res["capas"], res["transform"], dosel.leer_puntos(llena.getvalue(), llena.name))
             res = dosel.analizar(res["geom"], res["ventana_m"], cal["pasto"], cal["copa"],
                                  capas=(res["capas"], res["transform"]), drenajes=res["drenajes"],
-                                 fuente_drenajes=res["fuente_drenajes"])
+                                 fuente_drenajes=res["fuente_drenajes"], umbral=res.get("umbral", 30))
             res["calibracion"] = cal
             st.markdown("**Calibración con tu plantilla** (reemplaza a la regional o automática en esta área)")
             m1, m2, m3 = st.columns(3)
@@ -262,6 +268,11 @@ def _mostrar_resultado(res, comp, nombre):
                 fila += len(cal["validacion"]) + 3
             cal["detalle"].to_excel(w, sheet_name="Calibración", index=False, startrow=fila)
     d2.download_button("📊 Tabla (Excel)", xl.getvalue(), f"Coberturas_dosel_{nombre}.xlsx")
+    u = res.get("umbral", dosel.UMBRAL_ARBOLADO)
+    nota_umbral = ("" if u == dosel.UMBRAL_ARBOLADO else
+                   f" **Criterio del estudio:** el límite entre pastos limpios y pastos arbolados se bajó de 30 % "
+                   f"(CLC Colombia) a {u} % de árboles, porque la fotointerpretación del área muestra potreros con "
+                   "árboles dispersos de copa pequeña que la imagen de 10 m subestima.")
     with st.expander("Método y fuentes"):
         st.markdown(f"""
 1. **Imagen:** Sentinel-2 de época seca (enero a marzo de 2024 a 2026), sin nubes (Cloud Score+). Por celda se
@@ -270,9 +281,9 @@ def _mostrar_resultado(res, comp, nombre):
    ({res['extremos'][0]:.2f}) y copa cerrada ({res['extremos'][1]:.2f}). Las celdas se separan en pasto y copa con
    el umbral de Otsu; el pasto es la mediana del grupo bajo (el potrero típico) y la copa el percentil 90 del alto.
 3. **Densidad de dosel:** fracción media de copa en una ventana de {res['ventana_m']} m, asignada a las clases de
-   la leyenda CORINE Land Cover adaptada para Colombia (IDEAM, 2010): 2.3.1 Pastos limpios (árboles < 30 %),
-   2.3.2 Pastos arbolados (30–50 %), 3.1.2 Bosque abierto (50–70 %) y 3.1.1 Bosque denso (> 70 %). Agua, zonas urbanas y
-   cultivos vienen de ESA WorldCover 2021.
+   la leyenda CORINE Land Cover adaptada para Colombia (IDEAM, 2010): 2.3.1 Pastos limpios (árboles < {u} %),
+   2.3.2 Pastos arbolados ({u}–50 %), 3.1.2 Bosque abierto (50–70 %) y 3.1.1 Bosque denso (> 70 %). Agua, zonas urbanas y
+   cultivos vienen de ESA WorldCover 2021.{nota_umbral}
 4. **Unidad mínima:** {dosel.UMC_HA:g} ha (mapa 1:10.000), con bordes suavizados.
 {_texto_calibracion(res)}
 5. **Bosque:** una mancha con dosel ≥ 50 % es bosque solo si mide {dosel.BOSQUE_MIN_HA:g} ha o más (definición de
