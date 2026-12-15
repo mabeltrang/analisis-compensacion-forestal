@@ -549,6 +549,24 @@ def test_umbral_de_pastos_arbolados_ajustable():
         "doc.kml").decode("utf-8")
 
 
+def test_comparar_epocas_elige_la_que_ve_los_arboles_de_potrero():
+    """Una época donde el NDVI de potrero no cambia con los árboles pierde frente a una donde sí cambia."""
+    import numpy as np
+    import pandas as pd
+    from core import dosel
+    rng = np.random.default_rng(5)
+    copa = np.r_[rng.integers(0, 40, 40), rng.integers(70, 100, 10)].astype(float)
+    pts = pd.DataFrame({"Punto": [f"P{i}" for i in range(50)], "Latitud": 8.9, "Longitud": -75.3,
+                        dosel.COL_COPA: copa})
+    ciega = np.where(copa < 50, 0.33 + rng.normal(0, 0.01, 50), 0.70)     # árboles de potrero sin hojas
+    ve = 0.33 + copa / 100 * 0.40 + rng.normal(0, 0.01, 50)
+    tabla, mejor = dosel.comparar_epocas(pts, {"seca_p25": ciega, "dic_ene": ve})
+    assert mejor == "dic_ene"
+    assert tabla.iloc[0]["Época de la imagen"] == dosel.EPOCAS["dic_ene"]["nombre"]
+    assert tabla.iloc[0]["Error en potreros (% de copa)"] < tabla.iloc[1]["Error en potreros (% de copa)"]
+    assert tabla.iloc[0]["Correlación NDVI–copa en potreros"] > 0.9
+
+
 def test_reglas_de_bosque_area_minima_y_galeria():
     import numpy as np
     from rasterio.transform import from_origin

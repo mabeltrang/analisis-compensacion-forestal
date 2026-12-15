@@ -468,7 +468,7 @@ elif _ES_DOSEL:
         titulo="Coberturas por densidad de dosel",
         descripcion="Delimita pastos limpios, pastos con árboles, pastos arbolados, vegetación secundaria y bosque "
                     "denso por la densidad de árboles, con Earth Engine",
-        nota="Prueba · Sentinel-2 de época seca (10 m) · cortes CLC Colombia"), unsafe_allow_html=True)
+        nota="Prueba · Sentinel-2 (10 m) en la época que mejor ve los árboles · cortes CLC Colombia"), unsafe_allow_html=True)
     from core import dosel_ui
     dosel_ui.render()
     st.stop()

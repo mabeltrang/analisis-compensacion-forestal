@@ -3,8 +3,9 @@
 Coberturas por densidad de dosel (Google Earth Engine).
 
 Método (el mismo de la fotointerpretación por densidad de copas, con la fracción de copa medida por satélite):
-1. Imagen: Sentinel-2 de época seca (enero a marzo de 2024, 2025 y 2026), sin nubes (Cloud Score+). Por celda se
-   toma el NDVI del percentil 25: el momento más seco, cuando el pasto está café y las copas siguen verdes.
+1. Imagen: Sentinel-2 sin nubes (Cloud Score+), noviembre de 2023 a marzo de 2026, en una época del año (EPOCAS):
+   por defecto el NDVI del percentil 25 de enero a marzo (el momento más seco). Con puntos de control, la app compara
+   las épocas y usa la que mejor explica la copa anotada en los potreros.
 2. Fracción de copa de cada celda de 10 m por mezcla lineal del NDVI entre dos extremos: pasto sin árboles y copa
    cerrada. Las celdas se separan en pasto y copa (umbral de Otsu); el pasto es la mediana del grupo bajo y la copa
    el percentil 90 del alto. Se pueden fijar a mano para calibrar.
@@ -31,7 +32,22 @@ import pandas as pd
 S2 = "COPERNICUS/S2_SR_HARMONIZED"
 CLOUD_SCORE = "GOOGLE/CLOUD_SCORE_PLUS/V1/S2_HARMONIZED"
 WORLDCOVER = "ESA/WorldCover/v200"
-EPOCA_SECA = ("2024-01-01", "2026-04-01", 1, 3)      # desde, hasta, mes inicial, mes final
+PERIODO = ("2023-11-01", "2026-04-01")
+# Épocas de imagen: meses (con vuelta de año si el inicial es mayor), percentil del NDVI por celda y textos
+EPOCAS = {
+    "seca_p25": {"meses": (1, 3), "percentil": 25, "nombre": "Pico de la seca (ene–mar, NDVI percentil 25)",
+                 "texto": "el momento más seco de enero a marzo (percentil 25 del NDVI)"},
+    "seca": {"meses": (1, 3), "percentil": 50, "nombre": "Época seca (ene–mar, mediana)",
+             "texto": "la mediana de enero a marzo"},
+    "dic_ene": {"meses": (12, 1), "percentil": 50, "nombre": "Inicio de la seca (dic–ene, mediana)",
+                "texto": "la mediana de diciembre y enero (inicio de la seca: el pasto se seca y los árboles conservan "
+                         "las hojas)"},
+    "nov_dic": {"meses": (11, 12), "percentil": 50, "nombre": "Fin de lluvias (nov–dic, mediana)",
+                "texto": "la mediana de noviembre y diciembre (fin de las lluvias)"},
+    "anual": {"meses": (1, 12), "percentil": 50, "nombre": "Todo el año (mediana)",
+              "texto": "la mediana de todo el año"},
+}
+EPOCA = "seca_p25"
 MARGEN_CELDAS = 30                                   # 300 m alrededor: entra a los percentiles del NDVI
 NDVI_LIMITES_PASTO = (0.10, 0.50)
 NDVI_LIMITES_COPA = (0.65, 0.92)
@@ -56,7 +72,7 @@ CLASES = {   # código: (cobertura, criterio, color)
 }
 ORDEN = [1, 3, 4, 5, 9, 6, 7, 8]
 _ESA = {40: 6, 50: 7, 80: 8, 90: 8}
-FUENTE = ("Fracción de copa: Sentinel-2 (ESA Copernicus), NDVI percentil 25 de época seca ene–mar 2024–2026, 10 m, nubes con "
+FUENTE = ("Fracción de copa: Sentinel-2 (ESA Copernicus), NDVI {epoca}, nov 2023–mar 2026, 10 m, nubes con "
           "Cloud Score+ · Agua, urbano y cultivos: ESA WorldCover 2021 · Drenajes: MERIT Hydro (Yamazaki et al., 2019) "
           "o IGAC")
 
@@ -87,21 +103,25 @@ def _pixeles(ee, img, bounds, paso, lado=1500, hilos=4):
     return salida
 
 
-def _coleccion_s2(ee, region):
-    desde, hasta, mes0, mes1 = EPOCA_SECA
-    return (ee.ImageCollection(S2).filterBounds(region).filterDate(desde, hasta)
+def fuente(epoca=EPOCA):
+    return FUENTE.format(epoca=EPOCAS[epoca]["nombre"].lower())
+
+
+def _coleccion_s2(ee, region, epoca=EPOCA):
+    mes0, mes1 = EPOCAS[epoca]["meses"]
+    return (ee.ImageCollection(S2).filterBounds(region).filterDate(*PERIODO)
             .filter(ee.Filter.calendarRange(mes0, mes1, "month"))
             .linkCollection(ee.ImageCollection(CLOUD_SCORE), ["cs_cdf"])
             .map(lambda im: im.updateMask(im.select("cs_cdf").gte(0.6))))
 
 
-def _ndvi_seco(ee, col):
-    """NDVI del percentil 25 de la época seca (el momento más seco de cada celda), entre 0 y 1."""
+def _ndvi_seco(ee, col, epoca=EPOCA):
+    """NDVI por celda en la época (percentil de la época: 25 = el momento más seco), entre 0 y 1."""
     return (col.map(lambda im: im.normalizedDifference(["B8", "B4"]).rename("ndvi"))
-            .reduce(ee.Reducer.percentile([25])).max(0).rename("ndvi"))
+            .reduce(ee.Reducer.percentile([EPOCAS[epoca]["percentil"]])).max(0).rename("ndvi"))
 
 
-def capas_gee(geom, escala=ESCALA_M):
+def capas_gee(geom, escala=ESCALA_M, epoca=EPOCA):
     """
     Por celda de `escala` m sobre la caja de `geom` (con margen): NDVI de época seca ×250, color natural (r, g, b),
     la clase ESA usada (agua, urbano, cultivos) y el área de drenaje de MERIT Hydro (km² ×10). Devuelve (dict de arreglos, transformación afín).
@@ -113,9 +133,9 @@ def capas_gee(geom, escala=ESCALA_M):
     x0, y0, x1, y1 = geom.bounds
     m = MARGEN_CELDAS * paso
     caja = ee.Geometry.Rectangle([x0 - m, y0 - m, x1 + m, y1 + m])
-    col = _coleccion_s2(ee, caja)
+    col = _coleccion_s2(ee, caja, epoca)
     s2 = col.select(["B2", "B3", "B4", "B8"]).median()
-    ndvi = _ndvi_seco(ee, col).multiply(250).round().unmask(0).toUint8().rename("ndvi")
+    ndvi = _ndvi_seco(ee, col, epoca).multiply(250).round().unmask(0).toUint8().rename("ndvi")
     upa = ee.Image(MERIT).select("upa").multiply(10).round().min(65535).unmask(0).toUint16().rename("upa")
     rgb = (s2.select(["B4", "B3", "B2"], ["r", "g", "b"]).divide(1800).pow(0.8).multiply(255).min(255).round()
            .unmask(0).toUint8())
@@ -364,13 +384,13 @@ def tabla(gdf):
 
 
 def analizar(geom, ventana_m=50, ndvi_pasto=None, ndvi_copa=None, capas=None, drenajes=None,
-             upa_min_km2=UPA_MIN_KM2, fuente_drenajes=None, umbral=UMBRAL_ARBOLADO):
+             upa_min_km2=UPA_MIN_KM2, fuente_drenajes=None, umbral=UMBRAL_ARBOLADO, epoca=EPOCA):
     """
     Todo el análisis sobre un polígono: clases, polígonos y tabla (`capas` = capas_gee ya descargadas). Los
     extremos de NDVI salen de la zona salvo que se fijen a mano. `drenajes`: franja de drenajes del IGAC; si no se
     da, se usa MERIT Hydro.
     """
-    capas, transform = capas or capas_gee(geom)
+    capas, transform = capas or capas_gee(geom, epoca=epoca)
     extremos = extremos_ndvi(capas, ndvi_pasto, ndvi_copa)
     fuente = fuente_drenajes or ("IGAC (capa subida)" if drenajes is not None
                                  else f"MERIT Hydro (cuenca ≥ {upa_min_km2:g} km²)")
@@ -379,7 +399,7 @@ def analizar(geom, ventana_m=50, ndvi_pasto=None, ndvi_copa=None, capas=None, dr
     clase, fino = clasificar(capas, transform, ventana_m, extremos, drenajes=drenajes, umbral=umbral)
     gdf = poligonizar(clase, fino, recorte=geom, umbral=umbral)
     return {"poligonos": gdf, "tabla": tabla(gdf), "geom": geom, "ventana_m": ventana_m, "extremos": extremos,
-            "umbral": umbral,
+            "umbral": umbral, "epoca": epoca,
             "capas": capas, "transform": transform, "drenajes": drenajes, "fuente_drenajes": fuente}
 
 
@@ -627,21 +647,57 @@ def cargar_calibraciones(carpeta=CARPETA_CALIBRACION):
     return df.dropna(subset=["Latitud", "Longitud", COL_COPA]).reset_index(drop=True)
 
 
-def ndvi_puntos_gee(puntos):
-    """NDVI de época seca (el mismo de capas_gee) promediado en la parcela de 30 m de cada punto."""
+def ndvi_puntos_gee(puntos, epocas=tuple(EPOCAS)):
+    """
+    NDVI de cada época (el mismo de capas_gee) promediado en la parcela de 30 m de cada punto, en una sola consulta.
+    Devuelve {época: arreglo con un valor por punto (nan si no hay imagen)}.
+    """
     from core import aee
     ee = aee._ee()
     feats = [ee.Feature(ee.Geometry.Rectangle(list(_parcela(p.Longitud, p.Latitud).bounds)), {"i": i})
              for i, p in enumerate(puntos.itertuples(index=False))]
     fc = ee.FeatureCollection(feats)
-    img = _ndvi_seco(ee, _coleccion_s2(ee, fc.geometry().bounds()))
+    region = fc.geometry().bounds()
+    img = ee.Image.cat([_ndvi_seco(ee, _coleccion_s2(ee, region, e), e).rename(e) for e in epocas])
     sal = img.reduceRegions(collection=fc, reducer=ee.Reducer.mean(), scale=ESCALA_M).getInfo()
-    x = np.full(len(puntos), np.nan)
+    x = {e: np.full(len(puntos), np.nan) for e in epocas}
     for f in sal["features"]:
-        v = f["properties"].get("mean")
-        if v is not None:
-            x[int(f["properties"]["i"])] = v
+        for e in epocas:
+            v = f["properties"].get(e)
+            if v is not None:
+                x[e][int(f["properties"]["i"])] = v
     return x
+
+
+def comparar_epocas(puntos, x_por_epoca):
+    """
+    Qué tan bien explica el NDVI de cada época la copa anotada en los puntos. Se ajusta la calibración con cada época
+    y se mide el error medio en todos los puntos y en los de potrero (copa anotada < 50 %), que es donde se separan
+    pastos limpios y pastos arbolados. La mejor época es la de menor error en potreros.
+    Devuelve (tabla ordenada de mejor a peor, clave de la mejor época).
+    """
+    y = puntos[COL_COPA].to_numpy(dtype=float)
+    potrero = y < 50
+    filas = []
+    for e, x in x_por_epoca.items():
+        try:
+            cal = _ajustar(np.asarray(x, dtype=float), puntos)
+        except ValueError:
+            continue
+        est = cal["detalle"]["Copa estimada (%)"].to_numpy(dtype=float)
+        ok = ~np.isnan(np.asarray(x, dtype=float))
+        sel = ok & potrero
+        r = (np.corrcoef(np.asarray(x)[sel], y[sel])[0, 1] if sel.sum() >= 5 and np.std(y[sel]) > 0 else np.nan)
+        filas.append({"clave": e, "Época de la imagen": EPOCAS[e]["nombre"], "Puntos": cal["n"],
+                      "Error medio (% de copa)": round(cal["error_medio"], 1),
+                      "Error en potreros (% de copa)": round(float(np.mean(np.abs(est[sel] - y[sel]))), 1)
+                      if sel.any() else np.nan,
+                      "Correlación NDVI–copa en potreros": round(float(r), 2) if not np.isnan(r) else np.nan,
+                      "NDVI pasto": cal["pasto"], "NDVI copa": cal["copa"]})
+    if not filas:
+        raise ValueError("Ninguna época tiene imagen para los puntos de control.")
+    tabla = pd.DataFrame(filas).sort_values(["Error en potreros (% de copa)", "Error medio (% de copa)"])
+    return tabla.drop(columns="clave").reset_index(drop=True), tabla["clave"].iloc[0]
 
 
 def calibracion_regional(puntos, x):
@@ -725,7 +781,7 @@ def mapa(resultado, titulo="Coberturas por densidad de dosel"):
     ax.ticklabel_format(useOffset=False, style="plain")
     ax.set_xlabel("Longitud (°)", fontsize=7)
     ax.set_ylabel("Latitud (°)", fontsize=7)
-    fig.text(0.01, 0.01, FUENTE, fontsize=5.5, color="#555")
+    fig.text(0.01, 0.01, fuente(resultado.get("epoca", EPOCA)), fontsize=5.5, color="#555")
     buf = io.BytesIO()
     fig.savefig(buf, format="png", dpi=200, bbox_inches="tight")
     plt.close(fig)
@@ -746,7 +802,8 @@ def imagen_satelite(resultado):
     a1.imshow(rgb, extent=ext, interpolation="nearest")
     im = a2.imshow(frac, extent=ext, cmap="YlGn", vmin=0, vmax=100, interpolation="nearest")
     fig.colorbar(im, ax=a2, fraction=0.04, label="Fracción de copa (%)")
-    for a, tit in ((a1, "Sentinel-2, época seca (color natural, 10 m)"), (a2, "Fracción de copa por celda de 10 m")):
+    ep = EPOCAS[resultado.get("epoca", EPOCA)]["nombre"]
+    for a, tit in ((a1, f"Sentinel-2, {ep.lower()} (color natural, 10 m)"), (a2, "Fracción de copa por celda de 10 m")):
         gpd.GeoSeries([geom], crs=4326).boundary.plot(ax=a, color="red", linewidth=1.2)
         a.set_title(tit, fontsize=9, fontweight="bold")
         a.set_xticks([])
@@ -756,7 +813,7 @@ def imagen_satelite(resultado):
     a3.hist(v, bins=60, range=(0, 1), color="#9e9e9e")
     for x, col, nom in ((p, "#c49a00", f"Pasto sin árboles ({p:.2f})"), (c, "#1b6b35", f"Copa cerrada ({c:.2f})")):
         a3.axvline(x, color=col, linewidth=2, label=nom.replace(".", ","))
-    a3.set_xlabel("NDVI de época seca", fontsize=8)
+    a3.set_xlabel(f"NDVI · {ep.lower()}", fontsize=8)
     a3.set_ylabel("Celdas de 10 m", fontsize=8)
     a3.set_title("NDVI de la zona y extremos usados", fontsize=9, fontweight="bold")
     a3.legend(fontsize=7)
@@ -803,7 +860,7 @@ def kmz(resultado, nombre="Coberturas por densidad de dosel"):
         crit = criterio(c, resultado.get("umbral", UMBRAL_ARBOLADO))
         carpetas.append(_carpeta(f"{nom} · {crit} ({_coma(d['ha'].sum())} ha)", [
             _pm(nom, g, f"d{c}", f"{escape(nom)}<br>{escape(crit)}<br>Área: {_coma(ha)} ha"
-                + f"<br><small>{escape(FUENTE)}</small>") for g, ha in zip(d.geometry, d["ha"])], abierta=True))
+                + f"<br><small>{escape(fuente(resultado.get('epoca', EPOCA)))}</small>") for g, ha in zip(d.geometry, d["ha"])], abierta=True))
     doc = ('<?xml version="1.0" encoding="UTF-8"?><kml xmlns="http://www.opengis.net/kml/2.2"><Document>'
            f"<name>{escape(nombre)}</name>" + "".join(estilos) + "".join(carpetas) + "</Document></kml>")
     buf = io.BytesIO()

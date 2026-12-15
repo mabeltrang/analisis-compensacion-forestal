@@ -49,17 +49,32 @@ def leer_poligonos(datos, nombre, tipos=("Polygon", "MultiPolygon")):
     return gdf.reset_index(drop=True)
 
 
-@st.cache_data(show_spinner=False, max_entries=4)
-def _capas(wkb):
+@st.cache_data(show_spinner=False, max_entries=6)
+def _capas(wkb, epoca=dosel.EPOCA):
     from shapely import wkb as _wkb
-    return dosel.capas_gee(_wkb.loads(wkb))
+    return dosel.capas_gee(_wkb.loads(wkb), epoca=epoca)
 
 
 @st.cache_data(show_spinner=False, max_entries=2)
 def _regional(huella):
-    """Calibración regional con los puntos guardados en el repo (se recalcula si cambian los archivos)."""
+    """
+    Calibración regional con los puntos guardados en el repo (se recalcula si cambian los archivos): compara las
+    épocas de imagen con todos los puntos y ajusta la calibración en la que mejor los explica.
+    """
     puntos = dosel.cargar_calibraciones()
-    return dosel.calibracion_regional(puntos, dosel.ndvi_puntos_gee(puntos))
+    x = dosel.ndvi_puntos_gee(puntos)
+    epocas, mejor = dosel.comparar_epocas(puntos, x)
+    cal = dosel.calibracion_regional(puntos, x[mejor])
+    cal.update(epoca=mejor, epocas=epocas)
+    return cal
+
+
+@st.cache_data(show_spinner=False, max_entries=4)
+def _epocas_plantilla(datos, nombre):
+    """NDVI de los puntos de una plantilla llena en todas las épocas y la época que mejor los explica."""
+    puntos = dosel.leer_puntos(datos, nombre)
+    epocas, mejor = dosel.comparar_epocas(puntos, dosel.ndvi_puntos_gee(puntos))
+    return epocas, mejor
 
 
 def _huella_calibraciones():
@@ -92,6 +107,12 @@ def render():
         help="La leyenda CLC Colombia (IDEAM, 2010) define pastos arbolados con árboles entre 30 y 50 % de la unidad. "
              "Si la fotointerpretación del área muestra potreros con árboles dispersos que no llegan a 30 %, puedes "
              "bajar el umbral; queda escrito en el mapa, el KMZ, la tabla y el método como criterio del estudio.")
+    auto = "Automática: la que mejor explica los puntos de control"
+    epoca_sel = st.selectbox(
+        "Época de la imagen", [auto] + [v["nombre"] for v in dosel.EPOCAS.values()],
+        help="Los árboles de potrero del bosque seco botan las hojas en lo más fuerte de la seca y se confunden con el "
+             "pasto. La automática prueba las épocas con los puntos de control guardados (y con tu plantilla, si la "
+             "subes) y usa la que mejor separa los potreros con y sin árboles.")
     ventana = st.select_slider(
         "Tamaño de la unidad en que se mide la copa (ventana)", options=[30, 50, 70, 90, 110, 150], value=50,
         format_func=lambda v: f"{v} m (≈ {v * v / 10_000:.2f} ha)".replace(".", ","),
@@ -121,23 +142,36 @@ def render():
             if ha > MAX_HA:
                 st.error(f"El área tiene {ha:,.0f} ha; la prueba admite hasta {MAX_HA:,} ha.".replace(",", "."))
                 return
-            with st.spinner("Descargando Sentinel-2 de época seca y clasificando…"):
+            with st.spinner("Probando épocas, descargando Sentinel-2 y clasificando…"):
                 lineas = None
                 if dren is not None:
                     lineas = dosel.drenajes_de_lineas(leer_poligonos(
                         dren.getvalue(), dren.name, ("LineString", "MultiLineString", "Polygon", "MultiPolygon")))
-                cal = None
-                if referencias.startswith("Calibración regional") and not (ndvi_pasto or ndvi_copa):
+                cal = regional = None
+                if len(guardados) >= 15 and (epoca_sel == auto or referencias.startswith("Calibración regional")):
                     try:
-                        cal = _regional(huella)
+                        regional = _regional(huella)
                     except Exception as e:
-                        st.warning(f"No se pudo usar la calibración regional ({e}); se usan las referencias "
-                                   "automáticas de la zona.")
+                        st.warning(f"No se pudieron usar los puntos de control guardados ({e}); se usan la época por "
+                                   "defecto y las referencias automáticas de la zona.")
+                if epoca_sel == auto:
+                    epoca = regional["epoca"] if regional else dosel.EPOCA
+                else:
+                    epoca = next(k for k, v in dosel.EPOCAS.items() if v["nombre"] == epoca_sel)
+                if (regional and referencias.startswith("Calibración regional") and not (ndvi_pasto or ndvi_copa)
+                        and regional["epoca"] == epoca):
+                    cal = regional
+                elif regional and referencias.startswith("Calibración regional") and not (ndvi_pasto or ndvi_copa):
+                    st.info("La calibración regional está hecha con otra época; para esta se usan las referencias "
+                            "automáticas de la zona.")
                 res = dosel.analizar(geom, ventana, ndvi_pasto or (cal and cal["pasto"]) or None,
-                                     ndvi_copa or (cal and cal["copa"]) or None, capas=_capas(geom.wkb),
-                                     drenajes=lineas, upa_min_km2=upa, umbral=umbral)
+                                     ndvi_copa or (cal and cal["copa"]) or None, capas=_capas(geom.wkb, epoca),
+                                     drenajes=lineas, upa_min_km2=upa, umbral=umbral, epoca=epoca)
                 if cal:
                     res["calibracion"] = cal
+                if regional is not None:
+                    res["epocas"] = {"tabla": regional["epocas"], "origen": "los puntos de control guardados",
+                                     "automatica": epoca_sel == auto}
             referencia = columna = None
             if ref is not None:
                 referencia, columna = dosel.preparar_referencia(leer_poligonos(ref.getvalue(), ref.name))
@@ -168,20 +202,42 @@ def render():
         st.info(f"Este resultado usa la **calibración regional**: {cal_reg['n']} puntos de control en "
                 f"{cal_reg['areas']} áreas, error medio {cal_reg['error_medio']:.0f} % de copa. Probada en un área "
                 f"que no se usó para ajustarla, el error es de {cal_reg['error_validacion']:.0f} % de copa.")
-        with st.expander("Validación por área"):
+        with st.expander("Validación por área y épocas probadas"):
             st.dataframe(cal_reg["validacion"], hide_index=True, width="stretch")
             st.caption("Cada fila: se ajusta con los puntos de las demás áreas y se mide el error en esta. Es lo "
                        "que se esperaría en un área nueva sin puntos propios. Para sumar tus puntos a la "
                        "calibración regional, envía la plantilla llena para guardarla en la app.")
+            if "epocas" in cal_reg:
+                st.dataframe(cal_reg["epocas"], hide_index=True, width="stretch")
+                st.caption("Épocas de imagen probadas con los puntos guardados, de mejor a peor por el error en "
+                           "potreros (copa anotada < 50 %).")
     llena = st.file_uploader("Plantilla llena (Excel o CSV)", type=["xlsx", "csv"], key="dosel_puntos")
     if llena is not None:
         try:
-            cal = dosel.calibrar(res["capas"], res["transform"], dosel.leer_puntos(llena.getvalue(), llena.name))
+            capas, t, epoca = res["capas"], res["transform"], res.get("epoca", dosel.EPOCA)
+            epocas = None
+            if epoca_sel == auto:
+                try:
+                    with st.spinner("Probando las épocas de imagen con tus puntos…"):
+                        epocas, mejor = _epocas_plantilla(llena.getvalue(), llena.name)
+                    if mejor != epoca:
+                        with st.spinner(f"Descargando Sentinel-2 de {dosel.EPOCAS[mejor]['nombre'].lower()}…"):
+                            capas, t = _capas(res["geom"].wkb, mejor)
+                        epoca = mejor
+                except Exception as e:
+                    st.warning(f"No se pudieron probar las épocas con tu plantilla ({e}); se mantiene "
+                               f"{dosel.EPOCAS[epoca]['nombre'].lower()}.")
+            cal = dosel.calibrar(capas, t, dosel.leer_puntos(llena.getvalue(), llena.name))
             res = dosel.analizar(res["geom"], res["ventana_m"], cal["pasto"], cal["copa"],
-                                 capas=(res["capas"], res["transform"]), drenajes=res["drenajes"],
-                                 fuente_drenajes=res["fuente_drenajes"], umbral=res.get("umbral", 30))
+                                 capas=(capas, t), drenajes=res["drenajes"],
+                                 fuente_drenajes=res["fuente_drenajes"], umbral=res.get("umbral", 30), epoca=epoca)
             res["calibracion"] = cal
+            if epocas is not None:
+                res["epocas"] = {"tabla": epocas, "origen": "tu plantilla", "automatica": True}
             st.markdown("**Calibración con tu plantilla** (reemplaza a la regional o automática en esta área)")
+            if epocas is not None:
+                st.caption(f"Época usada: **{dosel.EPOCAS[epoca]['nombre']}**, la que mejor explica tus puntos.")
+                st.dataframe(epocas, hide_index=True, width="stretch")
             m1, m2, m3 = st.columns(3)
             m1.metric("Puntos usados", cal["n"])
             m2.metric("Error medio", f"{cal['error_medio']:.0f} % de copa")
@@ -199,6 +255,17 @@ def render():
 
     with resultado_ui:
         _mostrar_resultado(res, comp, nombre)
+
+
+def _texto_epocas(res):
+    ep = res.get("epocas")
+    if not ep or not ep["automatica"] or ep["tabla"].empty:
+        return ""
+    t = ep["tabla"]
+    peor = t.iloc[-1]
+    return (f" La época se eligió comparando {len(t)} épocas del año con {ep['origen']}: fue la de menor error en "
+            f"potreros ({t.iloc[0]['Error en potreros (% de copa)']:.0f} % de copa, frente a "
+            f"{peor['Error en potreros (% de copa)']:.0f} % con {peor['Época de la imagen'].lower()}).")
 
 
 def _texto_calibracion(res):
@@ -267,6 +334,8 @@ def _mostrar_resultado(res, comp, nombre):
                 cal["validacion"].to_excel(w, sheet_name="Calibración", index=False, startrow=fila)
                 fila += len(cal["validacion"]) + 3
             cal["detalle"].to_excel(w, sheet_name="Calibración", index=False, startrow=fila)
+        if res.get("epocas") is not None and not res["epocas"]["tabla"].empty:
+            res["epocas"]["tabla"].to_excel(w, sheet_name="Épocas de imagen", index=False)
     d2.download_button("📊 Tabla (Excel)", xl.getvalue(), f"Coberturas_dosel_{nombre}.xlsx")
     u = res.get("umbral", dosel.UMBRAL_ARBOLADO)
     nota_umbral = ("" if u == dosel.UMBRAL_ARBOLADO else
@@ -275,8 +344,8 @@ def _mostrar_resultado(res, comp, nombre):
                    "árboles dispersos de copa pequeña que la imagen de 10 m subestima.")
     with st.expander("Método y fuentes"):
         st.markdown(f"""
-1. **Imagen:** Sentinel-2 de época seca (enero a marzo de 2024 a 2026), sin nubes (Cloud Score+). Por celda se
-   usa el NDVI del percentil 25, el momento más seco: el pasto está café y las copas siguen verdes.
+1. **Imagen:** Sentinel-2 sin nubes (Cloud Score+), noviembre de 2023 a marzo de 2026. Por celda se usa
+   {dosel.EPOCAS[res.get('epoca', dosel.EPOCA)]['texto']}.{_texto_epocas(res)}
 2. **Fracción de copa** de cada celda de 10 m por mezcla lineal del NDVI entre pasto sin árboles
    ({res['extremos'][0]:.2f}) y copa cerrada ({res['extremos'][1]:.2f}). Las celdas se separan en pasto y copa con
    el umbral de Otsu; el pasto es la mediana del grupo bajo (el potrero típico) y la copa el percentil 90 del alto.
