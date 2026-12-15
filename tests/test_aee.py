@@ -467,6 +467,49 @@ def test_pasto_verde_con_pocos_arboles_es_pasto_limpio():
                                                                              "2.3.2 Pastos arbolados"]
 
 
+def test_calibracion_con_puntos_de_control():
+    """Puntos dentro del área, separados y por tramos de NDVI; la calibración recupera las referencias reales."""
+    import numpy as np
+    from rasterio.transform import from_origin
+    from core import dosel
+    rng = np.random.default_rng(4)
+    n = 120
+    copa_real = np.clip(dosel.ampliar(rng.random((6, 6)), 20)[:n, :n] * 1.2 - 0.1, 0, 1)
+    ndvi = 0.32 + copa_real * (0.84 - 0.32) + rng.normal(0, 0.01, (n, n))      # verdad: pasto 0,32 y copa 0,84
+    z = np.zeros((n, n), "uint8")
+    capas = {"ndvi": np.clip(np.round(ndvi * 250), 1, 250).astype("uint8"), "r": z, "g": z, "b": z, "esa": z,
+             "upa": z.astype("uint16")}
+    paso = 10 / 111_320
+    t = from_origin(-75.4, 9.1, paso, paso)
+    geom = box(-75.4 + 5 * paso, 9.1 - 115 * paso, -75.4 + 115 * paso, 9.1 - 5 * paso)
+    res = dosel.analizar(geom, 50, capas=(capas, t))
+    pts = dosel.puntos_control(res, 30)
+    assert len(pts) == 30 and pts.within(geom).all() and pts["Punto"].iloc[0] == "P01"
+    d = pts.to_crs(pts.estimate_utm_crs()).geometry
+    assert min(d.iloc[i].distance(d.iloc[j]) for i in range(30) for j in range(i + 1, 30)) >= 55
+    assert pts.equals(dosel.puntos_control(res, 30))                                  # siempre los mismos
+    with zipfile.ZipFile(io.BytesIO(dosel.kmz_puntos(pts))) as z_:
+        assert "<name>P01</name>" in z_.read("doc.kml").decode("utf-8")
+    # la persona anota la copa que ve (verdad ± 5 %, redondeada a 10) en la plantilla y la sube
+    plantilla = pd.read_excel(io.BytesIO(dosel.plantilla_puntos(pts)), sheet_name="Puntos")
+    fila = lambda p: dosel._celda(t, p.Longitud, p.Latitud)
+    verdad = [copa_real[f - 1:f + 2, c - 1:c + 2].mean() for f, c in (fila(p) for p in pts.itertuples())]
+    plantilla[dosel.COL_COPA] = np.round(np.clip(np.array(verdad) * 100 + rng.normal(0, 5, 30), 0, 100), -1)
+    plantilla.loc[3, dosel.COL_COPA] = None                                             # un punto con nube
+    buf = io.BytesIO()
+    plantilla.to_excel(buf, index=False)
+    obs = dosel.leer_puntos(buf.getvalue(), "puntos.xlsx")
+    assert len(obs) == 29
+    cal = dosel.calibrar(capas, t, obs)
+    assert cal["n"] == 29 and abs(cal["pasto"] - 0.32) < 0.04 and abs(cal["copa"] - 0.84) < 0.05
+    assert cal["error_medio"] < 10 and cal["r2"] > 0.8
+    res_cal = dosel.analizar(geom, 50, cal["pasto"], cal["copa"], capas=(capas, t))
+    res_cal["calibracion"] = cal
+    assert dosel.mapa(res_cal)[:4] == b"\x89PNG"
+    with pytest.raises(ValueError):
+        dosel.calibrar(capas, t, obs.head(5))
+
+
 def test_reglas_de_bosque_area_minima_y_galeria():
     import numpy as np
     from rasterio.transform import from_origin

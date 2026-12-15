@@ -345,7 +345,7 @@ def tabla(gdf):
 
 
 def analizar(geom, ventana_m=50, ndvi_pasto=None, ndvi_copa=None, capas=None, drenajes=None,
-             upa_min_km2=UPA_MIN_KM2):
+             upa_min_km2=UPA_MIN_KM2, fuente_drenajes=None):
     """
     Todo el análisis sobre un polígono: clases, polígonos y tabla (`capas` = capas_gee ya descargadas). Los
     extremos de NDVI salen de la zona salvo que se fijen a mano. `drenajes`: franja de drenajes del IGAC; si no se
@@ -353,7 +353,8 @@ def analizar(geom, ventana_m=50, ndvi_pasto=None, ndvi_copa=None, capas=None, dr
     """
     capas, transform = capas or capas_gee(geom)
     extremos = extremos_ndvi(capas, ndvi_pasto, ndvi_copa)
-    fuente = "IGAC (capa subida)" if drenajes is not None else f"MERIT Hydro (cuenca ≥ {upa_min_km2:g} km²)"
+    fuente = fuente_drenajes or ("IGAC (capa subida)" if drenajes is not None
+                                 else f"MERIT Hydro (cuenca ≥ {upa_min_km2:g} km²)")
     if drenajes is None:
         drenajes = drenajes_merit(capas, transform, upa_min_km2)
     clase, fino = clasificar(capas, transform, ventana_m, extremos, drenajes=drenajes)
@@ -420,6 +421,163 @@ def comparar(resultado, referencia):
     return {"total": total, "exacta": igual / total * 100, "vecina": vecina / total * 100, "matriz": m}
 
 
+# ── Calibración con puntos de control ────────────────────────────────────────
+# Parcelas cuadradas de 30 m (3 × 3 celdas de 10 m): el usuario estima en Google Earth el % de copa de cada una, y
+# las dos referencias de NDVI se ajustan por mínimos cuadrados para que el NDVI cuadre con lo observado.
+LADO_PARCELA_M = 30
+N_PUNTOS = 30
+SEPARACION_M = 60
+COL_COPA = "Copa observada (%)"
+
+
+def _celda(t, lon, lat):
+    """Fila y columna de la celda que contiene (lon, lat)."""
+    col, fila = ~t @ (lon, lat)
+    return int(math.floor(fila)), int(math.floor(col))
+
+
+def ndvi_parcela(capas, t, lon, lat):
+    """NDVI medio de la parcela de 30 m (3 × 3 celdas) centrada en el punto."""
+    f, c = _celda(t, lon, lat)
+    a = capas["ndvi"]
+    if not (1 <= f < a.shape[0] - 1 and 1 <= c < a.shape[1] - 1):
+        return np.nan
+    v = a[f - 1:f + 2, c - 1:c + 2].astype("float32") / 250
+    return float(v.mean())
+
+
+def puntos_control(resultado, n=N_PUNTOS, semilla=7):
+    """
+    `n` puntos dentro del área, repartidos por igual entre cinco tramos de NDVI (de pasto pelado a copa cerrada)
+    para que la calibración cubra todo el gradiente, separados al menos 60 m. Siempre los mismos para un área.
+    """
+    import shapely
+    capas, t, geom = resultado["capas"], resultado["transform"], resultado["geom"]
+    nd = media_movil(capas["ndvi"].astype("float32") / 250, 1)
+    filas, cols = np.mgrid[1:nd.shape[0] - 1, 1:nd.shape[1] - 1]
+    filas, cols = filas.ravel(), cols.ravel()
+    xs, ys = t.c + (cols + 0.5) * t.a, t.f + (filas + 0.5) * t.e
+    dentro = shapely.contains_xy(geom, xs, ys) & (capas["ndvi"][filas, cols] > 0)
+    filas, cols, xs, ys = filas[dentro], cols[dentro], xs[dentro], ys[dentro]
+    if len(xs) == 0:
+        return gpd.GeoDataFrame({"Punto": [], "Latitud": [], "Longitud": []}, geometry=[], crs=4326)
+    v = nd[filas, cols]
+    tramos = np.digitize(v, np.quantile(v, [0.2, 0.4, 0.6, 0.8]))
+    rng = np.random.default_rng(semilla)
+    sep = SEPARACION_M / 111_320
+    elegidos = []
+    cupos = [n // 5 + (1 if k < n % 5 else 0) for k in range(5)]
+    for k in range(5):
+        cand = rng.permutation(np.flatnonzero(tramos == k))
+        tomados = 0
+        for i in cand:
+            if tomados >= cupos[k]:
+                break
+            if all((xs[i] - xs[j]) ** 2 + (ys[i] - ys[j]) ** 2 >= sep ** 2 for j in elegidos):
+                elegidos.append(i)
+                tomados += 1
+    pts = gpd.GeoDataFrame({"Punto": [f"P{k + 1:02d}" for k in range(len(elegidos))],
+                            "Latitud": np.round(ys[elegidos], 6), "Longitud": np.round(xs[elegidos], 6)},
+                           geometry=gpd.points_from_xy(xs[elegidos], ys[elegidos]), crs=4326)
+    return pts
+
+
+def _parcela(lon, lat):
+    from shapely.geometry import box
+    dy = LADO_PARCELA_M / 2 / 111_320
+    dx = dy / math.cos(math.radians(lat))
+    return box(lon - dx, lat - dy, lon + dx, lat + dy)
+
+
+def kmz_puntos(puntos, nombre="Puntos de control"):
+    """KMZ con cada parcela de 30 m dibujada y numerada, para estimar la copa en Google Earth."""
+    import zipfile
+    from html import escape
+    estilo = ('<Style id="pc"><IconStyle><scale>0.6</scale><Icon><href>http://maps.google.com/mapfiles/kml/shapes/'
+              'placemark_circle.png</href></Icon></IconStyle><LabelStyle><color>ff00ffff</color><scale>0.9</scale>'
+              '</LabelStyle><LineStyle><color>ff00ffff</color><width>2</width></LineStyle>'
+              '<PolyStyle><fill>0</fill></PolyStyle></Style>')
+    marcas = []
+    for p in puntos.itertuples(index=False):
+        anillo = " ".join(f"{x},{y},0" for x, y in _parcela(p.Longitud, p.Latitud).exterior.coords)
+        marcas.append(
+            f"<Placemark><name>{p.Punto}</name><styleUrl>#pc</styleUrl><description><![CDATA["
+            f"Estima qué % del cuadro de {LADO_PARCELA_M} × {LADO_PARCELA_M} m cubren las copas de los árboles "
+            f"(0, 10, 20 … 100) y anótalo en la plantilla, fila {p.Punto}.]]></description><MultiGeometry>"
+            f"<Point><coordinates>{p.Longitud},{p.Latitud},0</coordinates></Point>"
+            f"<Polygon><outerBoundaryIs><LinearRing><coordinates>{anillo}</coordinates></LinearRing>"
+            f"</outerBoundaryIs></Polygon></MultiGeometry></Placemark>")
+    doc = ('<?xml version="1.0" encoding="UTF-8"?><kml xmlns="http://www.opengis.net/kml/2.2"><Document>'
+           f"<name>{escape(nombre)}</name>{estilo}{''.join(marcas)}</Document></kml>")
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("doc.kml", doc.encode("utf-8"))
+    return buf.getvalue()
+
+
+def plantilla_puntos(puntos):
+    """Excel para anotar el % de copa observado en cada parcela."""
+    instrucciones = pd.DataFrame({"Cómo llenarla": [
+        "1. Abre el KMZ de puntos en Google Earth Pro, con la imagen más reciente (Ver › Imágenes históricas).",
+        f"2. Para cada punto, mira el cuadro amarillo de {LADO_PARCELA_M} × {LADO_PARCELA_M} m.",
+        "3. Estima qué % del cuadro cubren las copas de los árboles: 0, 10, 20 … 100. Cuenta solo árboles, no "
+        "arbustos bajos ni pasto.",
+        f"4. Anótalo en la columna «{COL_COPA}». Deja vacío el punto si hay nube o no se ve bien.",
+        "5. Sube este archivo en la página «Coberturas por dosel», en «Calibración con puntos de control».",
+        "Consejo: llena todos los puntos sin mirar el mapa de coberturas de la app, para no sesgar la estimación."]})
+    buf = io.BytesIO()
+    with pd.ExcelWriter(buf) as w:
+        puntos[["Punto", "Latitud", "Longitud"]].assign(**{COL_COPA: None}).to_excel(
+            w, sheet_name="Puntos", index=False)
+        instrucciones.to_excel(w, sheet_name="Instrucciones", index=False)
+    return buf.getvalue()
+
+
+def leer_puntos(datos, nombre):
+    """Plantilla llenada (Excel o CSV) → DataFrame con Punto, Latitud, Longitud y la copa observada (0–100)."""
+    if nombre.lower().endswith(".csv"):
+        df = pd.read_csv(io.BytesIO(datos), sep=None, engine="python", decimal=",")
+    else:
+        df = pd.read_excel(io.BytesIO(datos), sheet_name=0)
+    cols = {c.lower(): c for c in df.columns}
+    copa = next((c for k, c in cols.items() if "copa" in k), None)
+    lat = next((c for k, c in cols.items() if k.startswith("lat")), None)
+    lon = next((c for k, c in cols.items() if k.startswith("lon")), None)
+    if not (copa and lat and lon):
+        raise ValueError("La tabla debe traer las columnas Latitud, Longitud y la copa observada (%).")
+    num = lambda s: pd.to_numeric(s.astype(str).str.replace("%", "").str.replace(",", ".").str.strip(),
+                                  errors="coerce")
+    out = pd.DataFrame({"Punto": df[cols["punto"]] if "punto" in cols else [f"P{i + 1:02d}" for i in range(len(df))],
+                        "Latitud": num(df[lat]), "Longitud": num(df[lon]), COL_COPA: num(df[copa])})
+    return out.dropna(subset=["Latitud", "Longitud", COL_COPA]).query(f"`{COL_COPA}` >= 0 and `{COL_COPA}` <= 100")
+
+
+def calibrar(capas, t, puntos):
+    """
+    Ajusta las dos referencias de NDVI a la copa observada en los puntos (mínimos cuadrados de copa = a + b·NDVI,
+    con pasto = −a/b y copa cerrada = (1 − a)/b). Devuelve las referencias, el error medio absoluto, el R² y el
+    detalle por punto.
+    """
+    x = np.array([ndvi_parcela(capas, t, p.Longitud, p.Latitud) for p in puntos.itertuples(index=False)])
+    y = puntos[COL_COPA].to_numpy(dtype=float) / 100
+    ok = ~np.isnan(x)
+    if ok.sum() < 8:
+        raise ValueError(f"Hacen falta al menos 8 puntos con copa anotada dentro del área (hay {int(ok.sum())}).")
+    b, a = np.polyfit(x[ok], y[ok], 1)
+    if b <= 0:
+        raise ValueError("La copa observada no aumenta con el NDVI: revisa la tabla (¿puntos cambiados?).")
+    pasto = float(np.clip(-a / b, 0.05, 0.75))
+    copa = float(np.clip((1 - a) / b, pasto + 0.1, 0.98))
+    est = np.clip((x - pasto) / (copa - pasto), 0, 1)
+    err = np.abs(est[ok] - y[ok]) * 100
+    ss = np.sum((y[ok] - y[ok].mean()) ** 2)
+    r2 = 1 - np.sum((est[ok] - y[ok]) ** 2) / ss if ss > 0 else float("nan")
+    detalle = puntos.assign(**{"NDVI de la parcela": np.round(x, 3), "Copa estimada (%)": np.round(est * 100),
+                               "Diferencia (%)": np.round((est - y) * 100)})
+    return {"pasto": round(pasto, 3), "copa": round(copa, 3), "n": int(ok.sum()), "error_medio": float(err.mean()),
+            "r2": float(r2), "detalle": detalle}
+
+
 # ── Salidas ──────────────────────────────────────────────────────────────────
 def mapa(resultado, titulo="Coberturas por densidad de dosel"):
     """PNG sobre imagen satelital (Esri World Imagery, solo de fondo)."""
@@ -457,8 +615,11 @@ def mapa(resultado, titulo="Coberturas por densidad de dosel"):
     ax.legend(handles=h,
               loc="upper left", bbox_to_anchor=(1.01, 1), fontsize=7, frameon=False)
     p, c = resultado["extremos"]
+    cal = resultado.get("calibracion")
+    cal_txt = (f"\nCalibrado con {cal['n']} puntos de control · error medio {cal['error_medio']:.0f} % de copa"
+               if cal else "")
     ax.set_title(f"{titulo}\nNDVI pasto {p:.2f} y copa {c:.2f} · ventana de {resultado['ventana_m']} m · "
-                 f"unidad mínima {UMC_HA:g} ha".replace(".", ","),
+                 f"unidad mínima {UMC_HA:g} ha{cal_txt}".replace(".", ","),
                  fontsize=10, fontweight="bold")
     ax.tick_params(labelsize=6)
     ax.ticklabel_format(useOffset=False, style="plain")

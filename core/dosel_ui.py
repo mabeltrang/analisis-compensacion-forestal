@@ -95,16 +95,69 @@ def render():
                         dren.getvalue(), dren.name, ("LineString", "MultiLineString", "Polygon", "MultiPolygon")))
                 res = dosel.analizar(geom, ventana, ndvi_pasto or None, ndvi_copa or None, capas=_capas(geom.wkb),
                                      drenajes=lineas, upa_min_km2=upa)
-            comp = None
+            referencia = columna = None
             if ref is not None:
                 referencia, columna = dosel.preparar_referencia(leer_poligonos(ref.getvalue(), ref.name))
-                comp = dict(dosel.comparar(res, referencia), columna=columna)
-            st.session_state["dosel_res"] = (res, comp, area.name.rsplit(".", 1)[0])
+            st.session_state["dosel_res"] = {"res": res, "ref": referencia, "columna": columna,
+                                             "nombre": area.name.rsplit(".", 1)[0]}
         except Exception as e:
             st.error(f"No se pudo hacer el análisis: {e}")
             return
-    res, comp, nombre = st.session_state["dosel_res"]
+    guardado = st.session_state["dosel_res"]
+    res, nombre = guardado["res"], guardado["nombre"]
 
+    # La calibración va abajo en la página, pero se resuelve antes para que el resultado ya salga calibrado
+    resultado_ui = st.container()
+    st.markdown("#### Calibración con puntos de control")
+    st.caption(f"1. Descarga los puntos (KMZ) y la plantilla (Excel). 2. En Google Earth, estima qué % de cada cuadro "
+               f"de {dosel.LADO_PARCELA_M} × {dosel.LADO_PARCELA_M} m cubren las copas de los árboles y anótalo. "
+               "3. Sube la plantilla llena: la app ajusta las dos referencias de NDVI a lo que viste y recalcula "
+               "las coberturas, con el error de la calibración.")
+    n_pts = st.number_input("Número de puntos", 15, 80, dosel.N_PUNTOS, 5)
+    puntos = dosel.puntos_control(res, int(n_pts))
+    k1, k2 = st.columns(2)
+    k1.download_button("📍 Puntos de control (KMZ)", dosel.kmz_puntos(puntos, f"Puntos de control · {nombre}"),
+                       f"Puntos_control_{nombre}.kmz", "application/vnd.google-earth.kmz")
+    k2.download_button("📝 Plantilla para anotar la copa (Excel)", dosel.plantilla_puntos(puntos),
+                       f"Puntos_control_{nombre}.xlsx")
+    llena = st.file_uploader("Plantilla llena (Excel o CSV)", type=["xlsx", "csv"], key="dosel_puntos")
+    if llena is not None:
+        try:
+            cal = dosel.calibrar(res["capas"], res["transform"], dosel.leer_puntos(llena.getvalue(), llena.name))
+            res = dosel.analizar(res["geom"], res["ventana_m"], cal["pasto"], cal["copa"],
+                                 capas=(res["capas"], res["transform"]), drenajes=res["drenajes"],
+                                 fuente_drenajes=res["fuente_drenajes"])
+            res["calibracion"] = cal
+            m1, m2, m3 = st.columns(3)
+            m1.metric("Puntos usados", cal["n"])
+            m2.metric("Error medio", f"{cal['error_medio']:.0f} % de copa")
+            m3.metric("R²", f"{cal['r2']:.2f}".replace(".", ","))
+            st.caption(f"NDVI calibrado: pasto sin árboles {cal['pasto']:.2f} · copa cerrada {cal['copa']:.2f}. "
+                       "Con un error medio de hasta 10–15 % la calibración es buena para separar clases de 20 puntos "
+                       "de ancho; si es mayor, revisa los puntos con más diferencia.".replace(".", ",", 2))
+            with st.expander("Detalle por punto"):
+                st.dataframe(cal["detalle"], hide_index=True, width="stretch")
+        except Exception as e:
+            st.error(f"No se pudo calibrar: {e}")
+    comp = None
+    if guardado["ref"] is not None:
+        comp = dict(dosel.comparar(res, guardado["ref"]), columna=guardado["columna"])
+
+    with resultado_ui:
+        _mostrar_resultado(res, comp, nombre)
+
+
+def _texto_calibracion(res):
+    cal = res.get("calibracion")
+    if not cal:
+        return ("\n   Referencias de NDVI automáticas: sin calibrar con puntos de control.\n")
+    return (f"\n   **Calibración:** las referencias de NDVI se ajustaron por mínimos cuadrados a la copa estimada por "
+            f"fotointerpretación en {cal['n']} parcelas de {dosel.LADO_PARCELA_M} × {dosel.LADO_PARCELA_M} m "
+            f"repartidas por tramos de NDVI; error medio {cal['error_medio']:.0f} % de copa, R² "
+            f"{cal['r2']:.2f}.\n".replace("0.", "0,"))
+
+
+def _mostrar_resultado(res, comp, nombre):
     st.markdown("#### Resultado")
     st.image(dosel.mapa(res, f"Coberturas por densidad de dosel · {nombre}"), width="stretch")
     st.dataframe(res["tabla"], hide_index=True, width="stretch")
@@ -138,6 +191,13 @@ def render():
         dosel.tabla_homologacion().to_excel(w, sheet_name="Homologación CLC", index=False)
         if comp is not None and comp["total"]:
             comp["matriz"].to_excel(w, sheet_name="Comparación")
+        if res.get("calibracion"):
+            cal = res["calibracion"]
+            pd.DataFrame({"Dato": ["Puntos de control", "NDVI de pasto sin árboles", "NDVI de copa cerrada",
+                                   "Error medio (% de copa)", "R²"],
+                          "Valor": [cal["n"], cal["pasto"], cal["copa"], round(cal["error_medio"], 1),
+                                    round(cal["r2"], 2)]}).to_excel(w, sheet_name="Calibración", index=False)
+            cal["detalle"].to_excel(w, sheet_name="Calibración", index=False, startrow=7)
     d2.download_button("📊 Tabla (Excel)", xl.getvalue(), f"Coberturas_dosel_{nombre}.xlsx")
     with st.expander("Método y fuentes"):
         st.markdown(f"""
@@ -151,7 +211,7 @@ def render():
    2.3.2 Pastos arbolados (30–50 %), 3.1.2 Bosque abierto (50–70 %) y 3.1.1 Bosque denso (> 70 %). Agua, zonas urbanas y
    cultivos vienen de ESA WorldCover 2021.
 4. **Unidad mínima:** {dosel.UMC_HA:g} ha (mapa 1:10.000), con bordes suavizados.
-
+{_texto_calibracion(res)}
 5. **Bosque:** una mancha con dosel ≥ 50 % es bosque solo si mide {dosel.BOSQUE_MIN_HA:g} ha o más (definición de
    bosque natural del IDEAM: área mínima 1 ha, dosel ≥ 30 % y altura ≥ 5 m); si es más pequeña, queda en pastos
    arbolados. Si toca un drenaje, es **3.1.4 Bosque de galería y ripario**. Drenajes: {res['fuente_drenajes']}.
