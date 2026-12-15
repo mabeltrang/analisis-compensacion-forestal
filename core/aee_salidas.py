@@ -362,24 +362,20 @@ def mapa_proyecto(res, fondo=True, info=None):
 
 
 def todos_los_mapas(res, F=None, objetivos=(), fondo=True, info=None):
+    """Solo las figuras que van en el PCCB: proyecto, AEE por rango, fauna, concordancia y Hansen del rango 1."""
     mapas = {}
     if info:
         mapas["proyecto"] = mapa_proyecto(res, fondo, info)
-    mapas["general"] = mapa_general(res, fondo, info)
-    for r in res["zonas"]:
+    rangos = list(res["zonas"])
+    for r in rangos:
         mapas[f"coberturas {r}"] = mapa_zona(res, r, objetivos, fondo, info)
-        m10 = mapa_10m(res, r, fondo, info)
-        if m10:
-            mapas[f"10m {r}"] = m10
-        mc = mapa_concordancia(res, r, fondo, info)
-        if mc:
-            mapas[f"concordancia {r}"] = mc
-        for clave, fn in (("natural", mapa_natural), ("hansen", mapa_hansen)):
-            m = fn(res, r, fondo, info)
-            if m:
-                mapas[f"{clave} {r}"] = m
     if F:
         mapas["fauna"] = mapa_fauna(res, F, fondo, info)
+    r1 = rangos[0]
+    for clave, fn in (("concordancia", mapa_concordancia), ("hansen", mapa_hansen)):
+        m = fn(res, r1, fondo, info)
+        if m:
+            mapas[f"{clave} {r1}"] = m
     return mapas
 
 
@@ -1132,7 +1128,7 @@ def word(res, objetivos, mapas, F=None, atc_por_rango=None):
 # ═════════════════════════════════════════════════════════════════════════════
 def zip_todo(res, objetivos, F=None, mapas=None, atc_por_rango=None, extras=None, base=None):
     """
-    ZIP con Excel, Word, KMZ, mapas PNG y tablas CSV del AEE y la fauna.
+    ZIP con el Excel y el Word (solo lo que va en el PCCB), el KMZ y las figuras del plan.
     `extras`: {nombre_archivo: bytes} que se agregan tal cual (p. ej. el Excel del plan).
     """
     mapas = mapas if mapas is not None else todos_los_mapas(res, F, objetivos)
@@ -1144,15 +1140,6 @@ def zip_todo(res, objetivos, F=None, mapas=None, atc_por_rango=None, extras=None
     for nombre, img in mapas.items():
         if img:
             archivos[f"mapas/{nombre.replace(' ', '_')}.{extension(img)}"] = img
-    for r in res.get("cruce", {}):
-        matriz, resumen = res["cruce"][r]
-        if not matriz.empty:
-            archivos[f"datos/IDEAM_vs_ESA_{r.replace(' ', '_')}.csv"] = matriz.to_csv(index=False).encode("utf-8-sig")
-    for r, z in res["zonas"].items():
-        archivos[f"datos/coberturas_AEE_{r.replace(' ', '_')}.csv"] = z["tabla"].to_csv(index=False).encode("utf-8-sig")
-    if F:
-        archivos["datos/especies.csv"] = F["esp"][columnas_especies(F)].to_csv(index=False).encode("utf-8-sig")
-        archivos["datos/registros_gbif.csv"] = F["pts_cob"].to_csv(index=False).encode("utf-8-sig")
     leeme = [
         f"AEE, coberturas y fauna · {res['ubic']['municipio']} ({res['ubic']['departamento']})",
         f"Generado el {_fecha()} con la app de Planes de Compensación Biótica de Unergy.", "",

@@ -250,7 +250,7 @@ def render(key, atc_por_rango=None, prefijo_archivo=None):
     F = s["F"]
     base = prefijo_archivo or f"AEE_fauna_{_slug(u['municipio'])}"
 
-    st.download_button("📦 Descargar todo (ZIP: Excel, Word, KMZ, mapas y CSV)", s["zip"], f"{base}.zip",
+    st.download_button("📦 Descargar todo (ZIP: Excel, Word, KMZ y figuras)", s["zip"], f"{base}.zip",
                        "application/zip", type="primary", key=f"{key}_zip", width="stretch")
     d = st.columns(3)
     d[0].download_button("📊 Excel", s["excel"], f"{base}.xlsx",
@@ -262,88 +262,54 @@ def render(key, atc_por_rango=None, prefijo_archivo=None):
     d[2].download_button("🌍 KMZ con todo (AEE, coberturas, registros)", s["kmz"], f"{base}.kmz",
                          "application/vnd.google-earth.kmz", key=f"{key}_kmz", width="stretch")
 
-    if "proyecto" in s["mapas"]:
-        st.markdown("#### Ecosistemas del proyecto")
-        st.image(s["mapas"]["proyecto"])
-    st.markdown("#### Zonificación del AEE por rango")
-    st.dataframe(sal.tabla_rangos(res, objetivos, atc_por_rango), hide_index=True, width="stretch")
-    st.image(s["mapas"]["general"], caption="Rangos anidados: el contorno morado es el municipio (área de "
-                                            "influencia) y el azul discontinuo, la subzona hidrográfica.")
-    with st.expander("🗺️ Mapa interactivo (capas por rango, 10 m y registros)"):
-        mostrar_html(sal.mapa_interactivo(res, objetivos, F).get_root().render(), 600)
+    st.caption("En pantalla y en las descargas va solo lo que se usa en el PCCB, en el orden del plan.")
+    rangos = list(res["zonas"])
+    r1 = rangos[0]
 
-    for r, pest in zip(res["zonas"], st.tabs([f"AEE {r}" for r in res["zonas"]])):
+    st.markdown("#### ¿Dónde compensar? · Zonificación potencial de AEE")
+    for r, pest in zip(rangos, st.tabs([r.upper() for r in rangos])):
         with pest:
-            z = res["zonas"][r]
-            st.caption(f"**{sal.nombre_area(res, r)}** · {sal._fmt(z['ha'])} ha")
-            st.dataframe(z["tabla"], hide_index=True, width="stretch")
-            d10 = res.get("detalle_10m", {}).get(r, {})
-            if d10:
-                cc = st.columns(len(d10))
-                for col, (nombre, tabla) in zip(cc, d10.items()):
-                    col.markdown(f"**A 10 m · {'todo el AEE' if nombre == 'AEE' else 'dentro de la cobertura objetivo'}**")
-                    col.dataframe(tabla, hide_index=True, width="stretch")
-            i1, i2 = st.columns(2)
-            i1.image(s["mapas"][f"coberturas {r}"])
-            if f"10m {r}" in s["mapas"]:
-                i2.image(s["mapas"][f"10m {r}"])
-            matriz, resumen = res.get("cruce", {}).get(r, (None, None))
-            if resumen is not None and not resumen.empty:
-                st.markdown("**IDEAM 1:100.000 frente a ESA 10 m: cuánto de cada cobertura concuerda y qué se ve "
-                            "a 10 m**")
-                for frase in sal._frases_cruce(res, r, objetivos):
-                    st.caption(frase)
-                st.dataframe(resumen, hide_index=True, width="stretch")
-                c1, c2 = st.columns([3, 2])
-                if f"concordancia {r}" in s["mapas"]:
-                    c1.image(s["mapas"][f"concordancia {r}"])
-                with c2.expander("Homologación IDEAM (CLC) → ESA"):
-                    st.dataframe(aee.tabla_homologacion(), hide_index=True, width="stretch")
-                with c2.expander("Detalle por cobertura IDEAM"):
-                    st.dataframe(matriz, hide_index=True, width="stretch")
-            c = res.get("cambio", {}).get(r)
-            if c:
-                from core import aee_cambio
-                st.markdown("**Cobertura natural (IDEAM) y pérdida de bosque (Hansen)**")
-                for frase in aee_cambio.resumen_texto(z, c):
-                    st.caption(frase)
-                for clave, tabla in (("hansen", aee_cambio.tabla_periodos(c)), ("natural", None)):
-                    if f"{clave} {r}" not in s["mapas"]:
-                        continue
-                    c1, c2 = st.columns([3, 2])
-                    c1.image(s["mapas"][f"{clave} {r}"])
-                    if tabla is not None and not tabla.empty:
-                        c2.dataframe(tabla, hide_index=True, width="stretch")
-                    if clave == "hansen":
-                        with c2.expander("Pérdida por año"):
-                            st.dataframe(c["tabla_perdida"], hide_index=True, width="stretch")
+            st.caption(f"**{sal.nombre_area(res, r)}** · {sal._fmt(res['zonas'][r]['ha'])} ha")
+            st.image(s["mapas"][f"coberturas {r}"])
 
-    if F is None:
-        return res
-    esp, col = F["esp"], F["col_prob"]
-    st.markdown(f"#### Fauna potencial y probabilidad en {F['nombre_obj'].lower()}")
-    m = st.columns(4)
-    vc = esp[col].value_counts()
-    m[0].metric("Especies en el AEE", len(esp))
-    m[1].metric("Probabilidad alta", int(vc.get("Alta", 0)))
-    m[2].metric("Media", int(vc.get("Media", 0)))
-    m[3].metric("Registros en la cobertura", len(F["pts_obj"]))
-    a, b = st.columns([1, 2])
-    a.dataframe(af.resumen_probabilidad(esp, col), hide_index=True, width="stretch")
-    b.image(s["mapas"]["fauna"])
-    st.markdown("**Especies de interés (amenazadas, endémicas o exóticas): por qué su presencia es alta, media o "
-                "baja**")
-    ti = sal.tabla_interes_agrupada(F)
-    st.dataframe(ti.style.map(_color_prob, subset=["Presencia esperada"]), hide_index=True, width="stretch")
-    with st.expander("Fauna con probabilidad alta en la cobertura objetivo"):
-        st.dataframe(sal.tabla_esperada(F, 1000), hide_index=True, width="stretch")
-    with st.expander("Listado completo de fauna potencial"):
-        cols = sal.columnas_especies(F)
-        st.dataframe(af.ordenar_por_probabilidad(esp, col)[cols].style.map(_color_prob, subset=[col]),
-                     hide_index=True, width="stretch")
-    with st.expander("Método y notas"):
-        for p in sal.texto_metodo_fauna(res, F):
-            st.markdown(p)
+    if F is not None:
+        esp, col, nom_f = F["esp"], F["col_prob"], F["nombre_obj"].lower()
+        st.markdown("#### Caracterización de fauna")
+        st.markdown("**Composición de fauna registrada**")
+        st.dataframe(sal.resumen_grupos(esp, F["areas"]), hide_index=True, width="stretch")
+        a, b = st.columns([1, 2])
+        a.markdown(f"Probabilidad de presencia en {nom_f}")
+        a.dataframe(af.resumen_probabilidad(esp, col), hide_index=True, width="stretch")
+        b.image(s["mapas"]["fauna"])
+        st.markdown("**Especies de interés para la conservación**")
+        ti = sal.tabla_interes_agrupada(F)
+        if ti.empty:
+            st.caption("No se identificaron especies amenazadas, endémicas ni exóticas.")
+        else:
+            st.dataframe(ti.style.map(_color_prob, subset=["Presencia esperada"]), hide_index=True, width="stretch")
+        st.markdown("**Análisis de la información y relevancia para la selección de áreas**")
+        for p in sal._parrafos_seleccion(res, objetivos):
+            st.caption(p)
+        if f"concordancia {r1}" in s["mapas"]:
+            st.image(s["mapas"][f"concordancia {r1}"])
+        st.markdown(f"**Fauna esperada en {nom_f}** (40 con más registros)")
+        st.dataframe(sal.tabla_esperada(F, 40), hide_index=True, width="stretch")
+
+    tm = sal._medidas_rangos(res)
+    if not tm.empty:
+        st.markdown("#### ¿Cómo compensar? · Zonificación de las acciones")
+        st.dataframe(tm, hide_index=True, width="stretch")
+
+    tp = sal._perdida_rangos(res)
+    if not tp.empty:
+        from core import aee_cambio
+        st.markdown("#### Adicionalidad · Cobertura natural y pérdida de bosque dentro del AEE")
+        st.caption("Cobertura natural según el IDEAM 1:100.000: " + "; ".join(
+            f"{r.lower()} {sal._fmt(aee_cambio.natural_ideam(res['zonas'][r])[0])} %" for r in rangos) + ".")
+        c1, c2 = st.columns([3, 2])
+        if f"hansen {r1}" in s["mapas"]:
+            c1.image(s["mapas"][f"hansen {r1}"])
+        c2.dataframe(tp, hide_index=True, width="stretch")
     return res
 
 

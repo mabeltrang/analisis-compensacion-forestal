@@ -373,28 +373,6 @@ def build_excel(datos):
             "efectividad.  Ecuación 5. Adicionalidad por restaurar acumulada a n años (ha) = "
             "ATC × [1 − e^(−k·n)] × efectividad, con k de Poorter et al. (2021) para el ecosistema elegido.", alto=54)
 
-    hz = prm["horizontes"]
-    for nombre_esc in ("Conservar", "Restaurar", "Mix 50/50"):
-        fila_dato = hd.fila + 2
-        filas = []
-        for i, r in enumerate(rangos):
-            fr = fila_dato + i
-            fila = [f"Jerarquía {i + 1}", f"=B{p19 + i}", f"=C{p19 + i}"]
-            for j, n in enumerate(hz):
-                if nombre_esc == "Conservar":
-                    fila.append(f"=B{fr}*(1-(1-C{fr})^{n})*{C_FC}")
-                elif nombre_esc == "Restaurar":
-                    fila.append(f"=B{fr}*(1-EXP(-{C_K}*{n}))*{C_FR}")
-                else:
-                    fila.append(f"=0.5*B{fr}*(1-(1-C{fr})^{n})*{C_FC}+0.5*B{fr}*(1-EXP(-{C_K}*{n}))*{C_FR}")
-            filas.append(fila)
-        hd.tabla(
-            f"{nombre_esc}: hectáreas adicionales por horizonte",
-            ["Rango", "ATC (ha)", "TPACB (%)"] + [f"{n} años (ha)" for n in hz],
-            filas, formatos={1: FMT_HA, 2: FMT_PCT, **{3 + j: FMT_HA4 for j in range(len(hz))}},
-        )
-    hd.nota("Conservar: ha × [1 − (1 − TPACB)ⁿ] × efectividad.  Restaurar: ha × [1 − e^(−k·n)] × efectividad "
-            "(Chapman-Richards, recuperación de cobertura).  Mix: mitad del ATC en cada estrategia.")
 
     # ── 6. Especies y amenaza ────────────────────────────────────────────────
     he = Hoja(wb, "Especies y amenaza", "Estado de amenaza y veda de las especies inventariadas", sub,

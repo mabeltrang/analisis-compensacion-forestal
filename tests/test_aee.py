@@ -172,14 +172,14 @@ def test_word_excel_zip_con_y_sin_fauna():
     res, F = _fauna(_res())
     for fauna in (None, F):
         mapas = sal.todos_los_mapas(res, fauna, ["Pastos limpios"], fondo=False)
-        assert "general" in mapas and "coberturas Rango 1" in mapas
+        assert "general" not in mapas and "coberturas Rango 1" in mapas
         assert sal.word(res, ["Pastos limpios"], mapas, fauna, {"Rango 1": 8.05})[:2] == b"PK"
         assert sal.excel(res, ["Pastos limpios"], fauna)[:2] == b"PK"
         z = sal.zip_todo(res, ["Pastos limpios"], fauna, mapas, {"Rango 1": 8.05})
         z = sal.agregar_al_zip(z, {"plan.xlsx": b"x"})
         nombres = zipfile.ZipFile(io.BytesIO(z)).namelist()
         assert {"plan.xlsx", "AEE_fauna_Prueba.kmz", "AEE_fauna_Prueba.docx", "AEE_fauna_Prueba.xlsx",
-                "LEEME.txt"} <= set(nombres)
+                "LEEME.txt"} <= set(nombres) and not any(n.startswith("datos/") for n in nombres)
     t = sal.tabla_rangos(res, ["Pastos limpios"], {"Rango 1": 8.05})
     assert t["Área a compensar ATC (ha)"].iloc[0] == pytest.approx(8.05)
     assert "área de influencia" in t["AEE"].iloc[0]
@@ -274,7 +274,7 @@ def test_plancha_oficial_y_texto_sugerido():
     res["coberturas_proyecto_geom"] = {"Pastos limpios": res["geom"]}
     info = {"proyecto": "Prueba", "tecnico": "Técnico", "tarjeta": "123", "logo": None, "fecha": None}
     mapas = sal.todos_los_mapas(res, F, ["Pastos limpios"], fondo=False, info=info)
-    assert {"proyecto", "general", "coberturas Rango 1", "fauna"} <= set(mapas)
+    assert set(mapas) <= {"proyecto", "coberturas Rango 1", "fauna", "concordancia Rango 1", "hansen Rango 1"} and {"proyecto", "coberturas Rango 1", "fauna"} <= set(mapas)
     assert all(sal.extension(v) == "jpg" for v in mapas.values())
     t = sal.texto_sugerido(res, ["Pastos limpios"], F, {"Rango 1": 3.2})
     assert "IDEAM frente a 10 m · Rango 1" in set(t["Sección"])

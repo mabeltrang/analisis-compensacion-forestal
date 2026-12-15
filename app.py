@@ -2346,24 +2346,6 @@ with tab9:
 # TAB 4 — ADICIONALIDAD
 # ════════════════════════════════════════════════════════════════════════
 with tab4:
-    import math
-    import io as _io
-    import altair as alt
-    import matplotlib
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
-    from PIL import Image
-
-    def _fig_a_jpg_bytes(fig, dpi=150, calidad=92):
-        buf_png = _io.BytesIO()
-        fig.savefig(buf_png, format="png", dpi=dpi, bbox_inches="tight")
-        buf_png.seek(0)
-        img = Image.open(buf_png).convert("RGB")
-        buf_jpg = _io.BytesIO()
-        img.save(buf_jpg, format="JPEG", quality=calidad)
-        plt.close(fig)
-        return buf_jpg.getvalue()
-
     _section("Adicionalidad esperada", "🌱")
     _metric_row([
         ("Tasa BAU municipio", f"{tasa_bau*100:.3f} %"),
@@ -2372,136 +2354,25 @@ with tab4:
     ])
 
     if atc_resultados:
-        # ── 1. Hectáreas adicionales por rango: un escenario a la vez ─────
-        st.markdown("#### Hectáreas adicionales por rango")
-        _desc = {
-            "Conservar": "Hectáreas que no se pierden frente a la deforestación esperada (tasa BAU del nivel de cada rango).",
-            "Restaurar": f"Hectáreas de cobertura que se recuperan (Chapman-Richards, k = {K_RESTAURAR}, ecosistema: {ecosistema_sel}).",
-            "Mix 50/50": "Mitad del ATC en conservación y mitad en restauración.",
-        }
-        for _esc, _tab in zip(_desc, st.tabs(list(_desc))):
-            with _tab:
-                _filas_e = []
-                for rango_id, data in atc_resultados.items():
-                    atc_total = data['atc_total']
-                    tasa_rango = TASA_POR_NIVEL.get(rango_id, tasa_bau)
-                    fila = {"Rango": rango_id, "ATC (ha)": round(atc_total, 2)}
-                    if _esc != "Restaurar":
-                        fila["Tasa BAU"] = f"{tasa_rango*100:.3f} %"
-                    for n in HORIZONTES:
-                        if _esc == "Conservar":
-                            v = adicionalidad_conservar(atc_total, n, tasa_rango, F_CONSERVAR)
-                        elif _esc == "Restaurar":
-                            v = adicionalidad_restaurar(atc_total, n, K_RESTAURAR, F_RESTAURAR)
-                        else:
-                            v = (adicionalidad_conservar(atc_total * 0.5, n, tasa_rango, F_CONSERVAR)
-                                 + adicionalidad_restaurar(atc_total * 0.5, n, K_RESTAURAR, F_RESTAURAR))
-                        fila[f"{n} años (ha)"] = round(v, 4)
-                    _filas_e.append(fila)
-                st.dataframe(pd.DataFrame(_filas_e), use_container_width=True, hide_index=True)
-                st.caption(_desc[_esc])
-
-        # ── 2. Curva por hectárea: una sola gráfica ───────────────────────
-        st.markdown("#### Ganancia por hectárea compensada")
-        _max_full = min(100, max(40, int(round(-math.log(0.05) / K_RESTAURAR / 5) * 5)))
-        _marcas = [3, 5, 10, 15]
-
-        def _render_curva(hasta, sufijo, etiqueta):
-            anios = list(range(0, hasta + 1))
-            df_wide = pd.DataFrame({
-                "Año": anios,
-                "Conservar (ha/ha)": [adicionalidad_conservar(1.0, n, tasa_bau, F_CONSERVAR) for n in anios],
-                "Restaurar (ha/ha)": [adicionalidad_restaurar(1.0, n, K_RESTAURAR, F_RESTAURAR) for n in anios],
-            }).set_index("Año")
-            df_long = df_wide.reset_index().melt("Año", var_name="Escenario", value_name="Valor")
-            df_m = df_long[df_long["Año"].isin(_marcas)]
-            color = alt.Color("Escenario:N", legend=alt.Legend(title=None, orient="top"),
-                              scale=alt.Scale(range=["#2D1B4E", "#9B6FE8"]))
-            chart = (
-                alt.Chart(pd.DataFrame({"Año": _marcas})).mark_rule(strokeDash=[4, 4], color="gray", opacity=0.35).encode(x="Año:Q")
-                + alt.Chart(df_long).mark_line(strokeWidth=2.5).encode(
-                    x=alt.X("Año:Q", title="Años"),
-                    y=alt.Y("Valor:Q", title="ha adicionales / ha compensada"), color=color)
-                + alt.Chart(df_m).mark_point(size=60, filled=True).encode(x="Año:Q", y="Valor:Q", color=color)
-                + alt.Chart(df_m).mark_text(dy=-10, fontSize=11).encode(
-                    x="Año:Q", y="Valor:Q", text=alt.Text("Valor:Q", format=".2f"), color=color)
-            ).properties(height=360)
-            st.altair_chart(chart, use_container_width=True)
-
-            fig, ax = plt.subplots(figsize=(10, 5.5))
-            for serie, c in [("Conservar (ha/ha)", "#2D1B4E"), ("Restaurar (ha/ha)", "#9B6FE8")]:
-                ax.plot(df_wide.index, df_wide[serie], label=serie, color=c, linewidth=2)
-                for n in _marcas:
-                    if n in df_wide.index:
-                        val = df_wide.loc[n, serie]
-                        ax.plot(n, val, "o", color=c, markersize=5)
-                        ax.annotate(f"{val:.2f}", (n, val), textcoords="offset points",
-                                    xytext=(0, 8), fontsize=8, ha="center")
-            for n in _marcas:
-                ax.axvline(n, color="gray", linestyle="--", alpha=0.35)
-            ax.set_xlabel("Años")
-            ax.set_ylabel("ha adicionales / ha compensada")
-            ax.set_title(f"Ganancia de cobertura — {ecosistema_sel} ({etiqueta})")
-            ax.legend()
-            ax.grid(alpha=0.3)
-
-            d1, d2 = st.columns(2)
-            with d1:
-                st.download_button(
-                    "🖼️ Descargar gráfica (JPG)", data=_fig_a_jpg_bytes(fig),
-                    file_name=f"curva_adicionalidad_{sufijo}_{ecosistema_sel}.jpg",
-                    mime="image/jpeg", key=f"descarga_curva_jpg_{sufijo}", use_container_width=True,
-                )
-            with d2:
-                st.download_button(
-                    "⬇️ Descargar datos (CSV)", data=df_wide.to_csv(index=True).encode("utf-8"),
-                    file_name=f"curva_adicionalidad_{sufijo}_{ecosistema_sel}.csv",
-                    mime="text/csv", key=f"descarga_curva_csv_{sufijo}", use_container_width=True,
-                )
-
-        _t15, _tfull = st.tabs(["15 años", f"Hasta estabilización ({_max_full} años)"])
-        with _t15:
-            _render_curva(15, "15anios", "15 años")
-        with _tfull:
-            _render_curva(_max_full, "completa", "hasta estabilización")
-        st.caption(
-            f"Conservar usa la tasa BAU del municipio ({tasa_bau*100:.3f} %); Restaurar, el ecosistema "
-            f"{ecosistema_sel} (k = {K_RESTAURAR}). Líneas punteadas: horizontes de 3, 5, 10 y 15 años."
-        )
-
-        with st.expander("Comparación por hectárea y datos a mayor resolución"):
-            st.dataframe(pd.DataFrame([{
-                "Horizonte":         f"{n} años",
-                "Conservar (ha/ha)": round(adicionalidad_conservar(1.0, n, tasa_bau, F_CONSERVAR), 4),
-                "Restaurar (ha/ha)": round(adicionalidad_restaurar(1.0, n, K_RESTAURAR, F_RESTAURAR), 4),
-                "Restaurar / Conservar": (
-                    round(adicionalidad_restaurar(1.0, n, K_RESTAURAR, F_RESTAURAR)
-                          / adicionalidad_conservar(1.0, n, tasa_bau, F_CONSERVAR), 1)
-                    if adicionalidad_conservar(1.0, n, tasa_bau, F_CONSERVAR) > 0 else None),
-            } for n in HORIZONTES]), use_container_width=True, hide_index=True)
-
-            st.caption("Curva de 15 años a mayor resolución (CSV):")
-            _r1, _r2 = st.columns(2)
-            for _col_r, (_nombre_r, _paso) in zip((_r1, _r2), (("bimestral", 2 / 12), ("mensual", 1 / 12))):
-                _t = [round((i + 1) * _paso, 4) for i in range(int(round(15 / _paso)))]
-                _df_fino = pd.DataFrame({
-                    "Año": _t,
-                    "Conservar (ha/ha)": [round(adicionalidad_conservar(1.0, n, tasa_bau, F_CONSERVAR), 4) for n in _t],
-                    "Restaurar (ha/ha)": [round(adicionalidad_restaurar(1.0, n, K_RESTAURAR, F_RESTAURAR), 4) for n in _t],
-                })
-                with _col_r:
-                    st.download_button(
-                        f"⬇️ CSV {_nombre_r}", data=_df_fino.to_csv(index=False).encode("utf-8"),
-                        file_name=f"curva_adicionalidad_{_nombre_r}_{ecosistema_sel}.csv",
-                        mime="text/csv", key=f"descarga_curva_{_nombre_r}", use_container_width=True,
-                    )
-
-        st.info(
-            "**¿Qué horizonte usar?** Compra, usufructo predial (≥ 30 años) o acuerdo de "
-            "conservación a 15 años → columna de 15 años. Acuerdos de 3 a 5 años → la columna "
-            "correspondiente. Restaurar da más hectáreas adicionales; conservar protege "
-            "bosque existente con menor riesgo de falla."
-        )
+        # Solo la tabla que va en el plan (Tabla 20, a 5 años); el resto del cálculo está en el Excel
+        _n = 5
+        st.markdown(f"#### Proyección de adicionalidad para preservación y restauración a {_n} años")
+        _filas_e = []
+        for _i, (rango_id, data) in enumerate(atc_resultados.items()):
+            atc_total = data['atc_total']
+            tasa_rango = TASA_POR_NIVEL.get(rango_id, tasa_bau)
+            _filas_e.append({
+                "Rango": f"Jerarquía {_i + 1}",
+                "ATC (ha)": round(atc_total, 3),
+                "TPACB (%)": round(tasa_rango * 100, 3),
+                "Preservar, primer año (ha/año)": round(atc_total * tasa_rango * F_CONSERVAR, 3),
+                f"Preservar a {_n} años (ha)": round(adicionalidad_conservar(atc_total, _n, tasa_rango, F_CONSERVAR), 3),
+                f"Restaurar a {_n} años (ha)": round(adicionalidad_restaurar(atc_total, _n, K_RESTAURAR, F_RESTAURAR), 3),
+            })
+        st.dataframe(pd.DataFrame(_filas_e), use_container_width=True, hide_index=True)
+        st.caption(f"Preservar: ATC × [1 − (1 − TPACB)ⁿ] × {F_CONSERVAR}. Restaurar: ATC × [1 − e^(−k·n)] × "
+                   f"{F_RESTAURAR}, con k = {K_RESTAURAR} ({ecosistema_sel}). Es la tabla de resultados de la "
+                   "adicionalidad del plan; las fórmulas quedan en la hoja «Adicionalidad» del Excel.")
 
     with st.expander("📖 Metodología y fuentes"):
         st.markdown(f"""
