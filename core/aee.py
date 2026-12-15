@@ -423,65 +423,6 @@ COBERTURAS_CLC_10M = {
     7: ("5.1 Aguas continentales", "#2166ac"),
     8: ("4.1 Áreas húmedas continentales", "#35978f"),
 }
-UMC_10M_HA = 0.25          # unidad mínima: la de un mapa 1:10.000
-
-
-def raster_clc_10m(geom, escala=10, max_pix=40e6):
-    """
-    Coberturas CLC nivel 2 (códigos de COBERTURAS_CLC_10M; 0 fuera de `geom`) de ESA WorldCover sobre la caja de
-    `geom`, en EPSG:4326. Devuelve (arreglo uint8, transformación afín, tamaño del píxel en metros).
-    """
-    import math
-    import numpy as np
-    from rasterio.transform import from_origin
-    ee = _ee()
-    x0, y0, x1, y1 = geom.bounds
-    while True:
-        paso = escala / 111_320
-        w, h = math.ceil((x1 - x0) / paso), math.ceil((y1 - y0) / paso)
-        if w * h <= max_pix and max(w, h) <= 32_000:
-            break
-        escala *= 2
-    desde = sorted(GRUPO_CLC_10M)
-    img = (_wc(ee).remap(desde, [GRUPO_CLC_10M[c] for c in desde], 0)
-           .clip(geom_ee(ee, geom, paso)).unmask(0).toUint8().rename("clc"))
-    arr = ee.data.computePixels({
-        "expression": img, "fileFormat": "NUMPY_NDARRAY",
-        "grid": {"dimensions": {"width": w, "height": h},
-                 "affineTransform": {"scaleX": paso, "shearX": 0, "translateX": x0,
-                                     "shearY": 0, "scaleY": -paso, "translateY": y1},
-                 "crsCode": "EPSG:4326"}})
-    return np.asarray(arr["clc"], dtype="uint8"), from_origin(x0, y1, paso, paso), escala
-
-
-def poligonizar_clc(arr, transform, escala_m, umc_ha=UMC_10M_HA):
-    """
-    Raster de coberturas → GeoDataFrame de polígonos (columnas «codigo», «Cobertura», «ha»): los parches menores
-    que la unidad mínima se funden con el vecino más grande y los bordes en escalera se suavizan.
-    """
-    import math
-    import numpy as np
-    from rasterio import features
-    from shapely.geometry import shape
-    minimo = max(1, math.ceil(umc_ha * 10_000 / escala_m ** 2))
-    datos = arr > 0
-    limpio = features.sieve(arr, size=minimo, connectivity=4, mask=datos) if datos.any() else arr
-    paso = abs(transform.a)
-    filas = [(int(v), shape(g).simplify(paso * 0.6, preserve_topology=True))
-             for g, v in features.shapes(limpio, mask=limpio > 0, transform=transform, connectivity=4)]
-    if not filas:
-        return gpd.GeoDataFrame({"codigo": [], "Cobertura": [], "ha": []}, geometry=[], crs=4326)
-    gdf = gpd.GeoDataFrame({"codigo": [c for c, _ in filas]}, geometry=[g for _, g in filas], crs=4326)
-    gdf = gdf[~gdf.geometry.is_empty]
-    gdf["Cobertura"] = gdf["codigo"].map(lambda c: COBERTURAS_CLC_10M[c][0])
-    gdf["ha"] = gdf.to_crs(gdf.estimate_utm_crs()).area / 10_000
-    return gdf.reset_index(drop=True)
-
-
-def poligonos_clc_10m(geom, escala=10):
-    """Polígonos de coberturas a detalle (ESA 10 m homologado a CLC nivel 2, unidad mínima 0,25 ha) del AEE."""
-    arr, transform, escala_m = raster_clc_10m(geom, escala)
-    return poligonizar_clc(arr, transform, escala_m)
 
 
 # Clases de 10 m que confirman cada tipo de cobertura 1:100.000

@@ -63,14 +63,6 @@ def calcular(geom, ctx=None, rangos=RANGOS_DEFECTO, zona_analisis=ZONA_ANALISIS_
         except Exception as e:
             avisos.append(f"No se pudo descargar la imagen a 10 m del {r}: {e}")
 
-    poligonos_10m = {}
-    r1 = next(iter(zonas))
-    avance(f"{r1}: polígonos de coberturas a detalle (10 m, CLC)", 0.17)
-    try:
-        poligonos_10m[r1] = aee.poligonos_clc_10m(zonas[r1]["geom"])
-    except Exception as e:
-        avisos.append(f"No se pudieron delimitar los polígonos de coberturas a 10 m del {r1}: {e}")
-
     cruce, concordancia, cambio = {}, {}, {}
     for i, (r, z) in enumerate(zonas.items()):
         avance(f"{r}: IDEAM 1:100.000 frente a ESA 10 m", 0.18 + 0.12 * i / len(zonas))
@@ -112,7 +104,7 @@ def calcular(geom, ctx=None, rangos=RANGOS_DEFECTO, zona_analisis=ZONA_ANALISIS_
     pts_cob["Especie"] = pts_cob["speciesKey"].map(nombre).fillna(pts_cob["Especie"])
     avance("Listo", 1.0)
     return dict(geom=geom, ubic=ubic, zonas=zonas, objetivos=objetivos, detalle_10m=detalle,
-                miniaturas=miniaturas, poligonos_10m=poligonos_10m, cruce=cruce, concordancia=concordancia, cambio=cambio,
+                miniaturas=miniaturas, cruce=cruce, concordancia=concordancia, cambio=cambio,
                 coberturas_proyecto_geom=dict(coberturas_geom or {}), esp_base=esp, pts_cob=pts_cob, fuentes=fuentes,
                 notas=notas, avisos=avisos, grupos=grupos, anio=anio, zona_analisis=zona_analisis,
                 total_registros=total, fecha=time.strftime("%Y-%m-%d"))

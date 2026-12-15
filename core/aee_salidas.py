@@ -419,17 +419,6 @@ def mapa_interactivo(res, objetivos=(), F=None):
             folium.GeoJson(obj[["COBERTURA", "geometry"]].to_json(),
                            style_function=lambda _: {"color": ROJO, "weight": 1.2, "fillOpacity": 0}).add_to(capa)
         capa.add_to(m)
-        pol = res.get("poligonos_10m", {}).get(r)
-        if pol is not None and not pol.empty:
-            capas = []
-            for k, d in pol.groupby("codigo"):
-                nombre = aee.COBERTURAS_CLC_10M[k][0]
-                capas.append(_carpeta(f"{nombre} ({_fmt(d['ha'].sum(), 0)} ha)", [
-                    _pm(nombre, g, f"c10_{k}", f"{escape(nombre)}<br>Área: {_fmt(ha, 2)} ha<br>"
-                                               "ESA WorldCover 2021 (10 m) homologado a CLC nivel 2")
-                    for g, ha in zip(d.geometry, d["ha"])]))
-            cont.append(_carpeta(f"Coberturas a detalle 10 m (CLC nivel 2, unidad mínima "
-                                 f"{_fmt(aee.UMC_10M_HA, 2)} ha)", capas, abierta=True))
         if r in res.get("miniaturas", {}):
             png, (x0, y0, x1, y1) = res["miniaturas"][r]
             folium.raster_layers.ImageOverlay(
@@ -533,9 +522,6 @@ def kmz(res, objetivos=(), F=None):
         id_tipo[tipo] = f"t{i}"
         estilos.append(f'<Style id="t{i}"><LineStyle><color>{_kml_color(color, 255)}</color><width>0.5</width>'
                        f'</LineStyle><PolyStyle><color>{_kml_color(color, 170)}</color></PolyStyle></Style>')
-    for k, (_, color) in aee.COBERTURAS_CLC_10M.items():
-        estilos.append(f'<Style id="c10_{k}"><LineStyle><color>{_kml_color(color, 255)}</color><width>0.6</width>'
-                       f'</LineStyle><PolyStyle><color>{_kml_color(color, 140)}</color></PolyStyle></Style>')
     id_grupo = {}
     for i, (g, c) in enumerate(COLORES_GRUPO.items()):
         id_grupo[g] = f"g{i}"
@@ -567,24 +553,6 @@ def kmz(res, objetivos=(), F=None):
         if not obj.empty:
             cont.append(_carpeta(f"AEE en {' y '.join(objetivos)}", [
                 _pm(c.COBERTURA, c.geometry, "objetivo", f"{_fmt(c.ha, 2)} ha") for c in obj.itertuples(index=False)]))
-        pol = res.get("poligonos_10m", {}).get(r)
-        if pol is not None and not pol.empty:
-            capas = []
-            for k, d in pol.groupby("codigo"):
-                nombre = aee.COBERTURAS_CLC_10M[k][0]
-                capas.append(_carpeta(f"{nombre} ({_fmt(d['ha'].sum(), 0)} ha)", [
-                    _pm(nombre, g, f"c10_{k}", f"{escape(nombre)}<br>Área: {_fmt(ha, 2)} ha<br>"
-                                               "ESA WorldCover 2021 (10 m) homologado a CLC nivel 2")
-                    for g, ha in zip(d.geometry, d["ha"])]))
-            cont.append(_carpeta(f"Coberturas a detalle 10 m (CLC nivel 2, unidad mínima "
-                                 f"{_fmt(aee.UMC_10M_HA, 2)} ha)", capas, abierta=True))
-        if r in res.get("miniaturas", {}):
-            png, (x0, y0, x1, y1) = res["miniaturas"][r]
-            archivo = f"imagenes/cobertura_10m_{r.replace(' ', '_')}.png"
-            imagenes[archivo] = png
-            cont.append(f"<GroundOverlay><name>Cobertura a 10 m (ESA WorldCover 2021)</name><visibility>0</visibility>"
-                        f"<Icon><href>{archivo}</href></Icon><LatLonBox><north>{y1}</north><south>{y0}</south>"
-                        f"<east>{x1}</east><west>{x0}</west></LatLonBox></GroundOverlay>")
         partes.append(_carpeta(f"AEE {r}: {nombre_area(res, r)}", cont, visible=(r == next(iter(res["zonas"])))))
     if F is not None and not F["pts_cob"].empty:
         interes = set(af.de_interes(F["esp"])["speciesKey"])

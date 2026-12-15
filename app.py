@@ -49,14 +49,20 @@ def _herramienta_vedas():
     pass
 
 
+def _herramienta_dosel():
+    pass
+
+
 _PAGINA = st.navigation([
     st.Page(_herramienta_compensacion, title="Compensación", icon=":material/forest:", url_path="compensacion",
             default=True),
     st.Page(_herramienta_vedas, title="Especies en veda", icon=":material/rule:", url_path="especies-en-veda"),
+    st.Page(_herramienta_dosel, title="Coberturas por dosel", icon=":material/park:", url_path="coberturas-dosel"),
 ], position="top")
 _ES_VEDAS = _PAGINA.title == "Especies en veda"
+_ES_DOSEL = _PAGINA.title == "Coberturas por dosel"
 # Pestaña de resultados (se abre desde el formulario): conserva el diseño morado con pestañas
-_ES_RESULTADOS = not _ES_VEDAS and bool(st.query_params.get("corrida"))
+_ES_RESULTADOS = not _ES_VEDAS and not _ES_DOSEL and bool(st.query_params.get("corrida"))
 
 PURPLE      = "#7B4CC9"
 PURPLE_DARK = "#2D1B4E"
@@ -456,6 +462,16 @@ elif _ES_VEDAS:
         descripcion="Categoría de amenaza (MADS, CITES, UICN) y veda nacional o de las 31 CAR para un listado de "
                     "especies",
         nota="Res. 0126/2024 MADS · vedas nacionales y regionales"), unsafe_allow_html=True)
+elif _ES_DOSEL:
+    st.markdown(estilo_unergy.encabezado(
+        seccion="Forestal", herramienta="Coberturas por dosel", volver="Forestal tools",
+        titulo="Coberturas por densidad de dosel",
+        descripcion="Delimita pastos limpios, pastos con árboles, pastos arbolados, vegetación secundaria y bosque "
+                    "denso por la densidad de árboles, con Earth Engine",
+        nota="Prueba · altura de dosel ETH 2020 (10 m) · cortes CLC Colombia"), unsafe_allow_html=True)
+    from core import dosel_ui
+    dosel_ui.render()
+    st.stop()
 else:
     st.markdown(estilo_unergy.encabezado(
         seccion="Forestal", herramienta="Compensación", volver="Forestal tools",

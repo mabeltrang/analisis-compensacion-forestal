@@ -402,22 +402,61 @@ def test_coberturas_a_detalle_10m_homologadas_a_clc():
     assert "el 10,0 % son árboles" in texto and "1:10.000" in texto
 
 
-def test_poligonos_clc_10m_con_unidad_minima_y_kmz():
+def _capas_dosel():
+    """Área de 600 × 600 m: mitad oeste sin árboles, este con árboles en el 80 % de las celdas, un árbol suelto."""
     import numpy as np
+    alt = np.zeros((60, 60), dtype="uint8")
+    alt[:, 30:] = 12
+    alt[::5, 30:] = 0
+    alt[20, 10] = 9                                   # árbol suelto en el pasto: no alcanza la unidad mínima
+    cero = np.zeros_like(alt)
+    return {"altura": alt, "talada": cero, "esa": cero}
+
+
+def test_coberturas_por_densidad_de_dosel():
     from rasterio.transform import from_origin
-    arr = np.zeros((60, 60), dtype="uint8")
-    arr[:, :30] = 3                       # pastos
-    arr[:, 30:] = 1                       # bosque
-    arr[10:12, 10:12] = 1                 # 4 píxeles = 0,04 ha: se funde con los pastos
+    from shapely.geometry import box
+    from core import dosel
     paso = 10 / 111_320
-    g = aee.poligonizar_clc(arr, from_origin(-75.4, 9.1, paso, paso), 10)
-    assert set(g["Cobertura"]) == {"2.3 Pastos", "3.1 Bosques y árboles"} and len(g) == 2
-    assert g["ha"].sum() == pytest.approx(36, rel=0.03)
-    res, F, r1 = _res_10m()
-    res["poligonos_10m"] = {r1: g}
+    capas = _capas_dosel()
+    transform = from_origin(-75.4, 9.1, paso, paso)
+    geom = box(-75.4, 9.1 - 60 * paso, -75.4 + 60 * paso, 9.1)
+    clase, fino = dosel.clasificar(capas, transform, ventana_m=50)
+    assert clase.shape == (300, 300) and fino.a == pytest.approx(paso / 5)
+    assert clase[150, 25] == 1 and clase[150, 275] == 5 and clase[101, 51] == 1
+    res = dosel.analizar(geom, 50, capas=(capas, transform))
+    t = res["tabla"].set_index("Cobertura")
+    assert t.loc["Total", "Área (ha)"] == pytest.approx(36, rel=0.03)
+    assert t.loc["Bosque denso o de galería", "Área (ha)"] > 12
+    # talado después de 2020: ya no es bosque
+    capas["talada"][:, 30:] = 1
+    assert (dosel.clasificar(capas, transform, 50)[0] == 1).all()
+    with zipfile.ZipFile(io.BytesIO(dosel.kmz(res))) as z:
+        kml = z.read("doc.kml").decode("utf-8")
+    assert "Bosque denso o de galería · dosel ≥ 70 %" in kml and 'id="d5"' in kml
+    assert dosel.mapa(res)[:4] == b"\x89PNG"
+
+
+def test_comparacion_con_referencia_de_dosel():
+    from rasterio.transform import from_origin
+    from shapely.geometry import box
+    from core import dosel
+    assert [dosel.codigo_de_texto(v) for v in ("<10 %", "10–30 %", "Pastos arbolados", "50-70", "≥70 %", "x")] == \
+        [1, 2, 3, 4, 5, None]
+    paso = 10 / 111_320
+    geom = box(-75.4, 9.1 - 60 * paso, -75.4 + 60 * paso, 9.1)
+    res = dosel.analizar(geom, 50, capas=(_capas_dosel(), from_origin(-75.4, 9.1, paso, paso)))
+    ref = res["poligonos"][["Criterio", "geometry"]].rename(columns={"Criterio": "Densidad"})
+    ref, col = dosel.preparar_referencia(ref)
+    c = dosel.comparar(res, ref)
+    assert col == "Densidad" and c["exacta"] == pytest.approx(100, abs=0.5) and c["total"] == pytest.approx(36, rel=0.03)
+
+
+def test_kmz_sin_coberturas_de_esa():
+    res, F, _ = _res_10m()
     with zipfile.ZipFile(io.BytesIO(sal.kmz(res, ["Pastos limpios"], F))) as z:
         kml = z.read("doc.kml").decode("utf-8")
-    assert "Coberturas a detalle 10 m (CLC nivel 2" in kml and "2.3 Pastos (" in kml and 'id="c10_3"' in kml
+    assert "Coberturas a detalle 10 m" not in kml and "GroundOverlay" not in kml
 
 
 def test_curvas_de_ganancia_de_cobertura():
