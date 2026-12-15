@@ -6,7 +6,8 @@ Método (el mismo de la fotointerpretación por densidad de copas, con la fracci
 1. Imagen: Sentinel-2 de época seca (enero a marzo de 2024, 2025 y 2026), sin nubes (Cloud Score+). Por celda se
    toma el NDVI del percentil 25: el momento más seco, cuando el pasto está café y las copas siguen verdes.
 2. Fracción de copa de cada celda de 10 m por mezcla lineal del NDVI entre dos extremos: pasto sin árboles y copa
-   cerrada, tomados de la misma zona (percentiles 5 y 99 del NDVI) o fijados a mano para calibrar.
+   cerrada. Las celdas se separan en pasto y copa (umbral de Otsu); el pasto es la mediana del grupo bajo y la copa
+   el percentil 90 del alto. Se pueden fijar a mano para calibrar.
 3. Densidad de dosel: fracción media de copa en una ventana móvil (por defecto 50 m).
 4. Clases de la leyenda CORINE Land Cover adaptada para Colombia (IDEAM, 2010), por su % de cobertura arbórea:
    2.3.1 Pastos limpios (pastos > 70 %, es decir, árboles < 30 %), 2.3.2 Pastos arbolados (árboles 30–50 %),
@@ -142,12 +143,72 @@ def ampliar(a, f, lineal=True):
     return filas[:, x0] * (1 - wx) + filas[:, x1] * wx
 
 
+# Definiciones de la leyenda CORINE Land Cover adaptada para Colombia (IDEAM, 2010), resumidas, y cómo las aplica la
+# app. Lo que la imagen no puede medir queda dicho, para que se verifique en campo.
+HOMOLOGACION = [
+    ("2.3.1 Pastos limpios",
+     "Pastos con cubrimiento mayor al 70 %; el manejo impide el desarrollo de otras coberturas.",
+     "Fracción de copa < 30 % en la ventana (el pasto cubre más del 70 %).",
+     "No separa pastos enmalezados o enrastrojados (2.3.3): arbustos y rastrojo bajo se leen como pasto o como copa."),
+    ("2.3.2 Pastos arbolados",
+     "Potreros con árboles de más de 5 m distribuidos en forma dispersa; los árboles cubren más del 30 % y menos del "
+     "50 % del área.",
+     "Fracción de copa entre 30 y 50 %.",
+     "No mide la altura: asume que la copa leída es de árboles de más de 5 m."),
+    ("3.1.2 Bosque abierto",
+     "Comunidad dominada por árboles, con dosel discontinuo de más de 5 m que cubre entre el 30 y el 70 % de la "
+     "unidad.",
+     f"Fracción de copa entre 50 y 70 % en una mancha de al menos {BOSQUE_MIN_HA:g} ha (de 30 a 50 % en un potrero "
+     "se toma como pasto arbolado).",
+     "No mide la altura ni distingue vegetación secundaria (3.2.3), que exige saber el estado sucesional."),
+    ("3.1.1 Bosque denso",
+     "Comunidad dominada por árboles con dosel más o menos continuo que cubre más del 70 % de la unidad, de más de "
+     "5 m de altura.",
+     f"Fracción de copa de 70 % o más en una mancha de al menos {BOSQUE_MIN_HA:g} ha (definición de bosque del "
+     "IDEAM: área mínima 1 ha).",
+     "No mide la altura ni el grado de intervención (bosque fragmentado, 3.1.3)."),
+    ("3.1.4 Bosque de galería y ripario",
+     "Vegetación arbórea en las márgenes de cursos de agua permanentes o temporales; limitada en amplitud porque "
+     "bordea los drenajes.",
+     f"Mancha de bosque (copa de 50 % o más, al menos {BOSQUE_MIN_HA:g} ha) que toca un drenaje del IGAC o de MERIT "
+     "Hydro.",
+     "Con MERIT Hydro (90 m) el cauce es aproximado y las quebradas pequeñas pueden faltar; la capa del IGAC es "
+     "mejor."),
+]
+
+
+def tabla_homologacion():
+    return pd.DataFrame(HOMOLOGACION, columns=["Cobertura CLC Colombia", "Definición (IDEAM, 2010)",
+                                               "Cómo la aplica la app", "Lo que no puede verificar"])
+
+
+def umbral_otsu(v, bins=100):
+    """Umbral que mejor separa dos grupos de valores (Otsu, 1979): aquí, celdas de pasto y celdas de copa."""
+    hist, bordes = np.histogram(v, bins=bins, range=(0, 1))
+    centros = (bordes[:-1] + bordes[1:]) / 2
+    w0 = np.cumsum(hist)
+    w1 = w0[-1] - w0
+    m0 = np.cumsum(hist * centros) / np.maximum(w0, 1)
+    m1 = (np.sum(hist * centros) - np.cumsum(hist * centros)) / np.maximum(w1, 1)
+    return float(centros[np.argmax(w0 * w1 * (m0 - m1) ** 2)])
+
+
 def extremos_ndvi(capas, ndvi_pasto=None, ndvi_copa=None):
-    """NDVI de pasto sin árboles y de copa cerrada: percentiles 5 y 99 de la zona, dentro de límites razonables."""
+    """
+    NDVI de pasto sin árboles y de copa cerrada. Las celdas de la zona se separan en dos grupos (Otsu): el pasto es
+    la mediana del grupo bajo (el potrero típico, no el suelo pelado) y la copa cerrada el percentil 90 del grupo
+    alto. Dentro de límites razonables; se pueden fijar a mano.
+    """
     v = capas["ndvi"][capas["ndvi"] > 0] / 250
-    p5, p95 = (np.percentile(v, [5, 99]) if v.size else (0.3, 0.85))
-    pasto = ndvi_pasto or float(np.clip(p5, *NDVI_LIMITES_PASTO))
-    copa = ndvi_copa or float(np.clip(p95, *NDVI_LIMITES_COPA))
+    if v.size:
+        u = umbral_otsu(v)
+        bajo, alto = v[v < u], v[v >= u]
+        p_pasto = np.median(bajo) if bajo.size else 0.3
+        p_copa = np.percentile(alto, 90) if alto.size else 0.85
+    else:
+        p_pasto, p_copa = 0.3, 0.85
+    pasto = ndvi_pasto or float(np.clip(p_pasto, *NDVI_LIMITES_PASTO))
+    copa = ndvi_copa or float(np.clip(p_copa, *NDVI_LIMITES_COPA))
     if copa - pasto < 0.15:
         copa = pasto + 0.15
     return round(pasto, 2), round(copa, 2)
@@ -420,7 +481,7 @@ def imagen_satelite(resultado):
     ext = (t.c, t.c + w * t.a, t.f + h * t.e, t.f)
     rgb = np.dstack([capas["r"], capas["g"], capas["b"]])
     frac = fraccion_copa(capas, *resultado["extremos"]) * 100
-    fig, (a1, a2) = plt.subplots(1, 2, figsize=(11, 5.5))
+    fig, (a1, a2, a3) = plt.subplots(1, 3, figsize=(16, 5.2), gridspec_kw={"width_ratios": [1, 1, 0.9]})
     a1.imshow(rgb, extent=ext, interpolation="nearest")
     im = a2.imshow(frac, extent=ext, cmap="YlGn", vmin=0, vmax=100, interpolation="nearest")
     fig.colorbar(im, ax=a2, fraction=0.04, label="Fracción de copa (%)")
@@ -429,6 +490,16 @@ def imagen_satelite(resultado):
         a.set_title(tit, fontsize=9, fontweight="bold")
         a.set_xticks([])
         a.set_yticks([])
+    v = capas["ndvi"][capas["ndvi"] > 0] / 250
+    p, c = resultado["extremos"]
+    a3.hist(v, bins=60, range=(0, 1), color="#9e9e9e")
+    for x, col, nom in ((p, "#c49a00", f"Pasto sin árboles ({p:.2f})"), (c, "#1b6b35", f"Copa cerrada ({c:.2f})")):
+        a3.axvline(x, color=col, linewidth=2, label=nom.replace(".", ","))
+    a3.set_xlabel("NDVI de época seca", fontsize=8)
+    a3.set_ylabel("Celdas de 10 m", fontsize=8)
+    a3.set_title("NDVI de la zona y extremos usados", fontsize=9, fontweight="bold")
+    a3.legend(fontsize=7)
+    a3.tick_params(labelsize=7)
     buf = io.BytesIO()
     fig.savefig(buf, format="png", dpi=150, bbox_inches="tight")
     plt.close(fig)

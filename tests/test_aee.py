@@ -441,6 +441,32 @@ def test_coberturas_por_densidad_de_dosel():
     assert dosel.mapa(res)[:4] == b"\x89PNG" and dosel.imagen_satelite(res)[:4] == b"\x89PNG"
 
 
+def test_pasto_verde_con_pocos_arboles_es_pasto_limpio():
+    """El pasto de referencia es el potrero típico, no el suelo pelado: 15 % de árboles no es pasto arbolado."""
+    import numpy as np
+    from rasterio.transform import from_origin
+    from core import dosel
+    rng = np.random.default_rng(1)
+    n = 100
+    ndvi = rng.normal(0.45, 0.04, (n, n))
+    ndvi[rng.random((n, n)) < 0.05] = 0.22
+    arb = rng.random((n, n)) < 0.15
+    ndvi[arb] = rng.normal(0.80, 0.03, arb.sum())
+    ndvi[:, :35] = rng.normal(0.82, 0.03, (n, 35))
+    z = np.zeros((n, n), "uint8")
+    capas = {"ndvi": np.clip(np.round(ndvi * 250), 1, 250).astype("uint8"), "r": z, "g": z, "b": z, "esa": z,
+             "upa": z.astype("uint16")}
+    paso = 10 / 111_320
+    geom = box(-75.4, 9.1 - n * paso, -75.4 + n * paso, 9.1)
+    res = dosel.analizar(geom, 50, capas=(capas, from_origin(-75.4, 9.1, paso, paso)))
+    pasto, copa = res["extremos"]
+    assert 0.42 <= pasto <= 0.48 and copa >= 0.8
+    ha = res["tabla"].set_index("Cobertura")["%"]
+    assert ha["2.3.1 Pastos limpios"] > 55 and ha.get("2.3.2 Pastos arbolados", 0) < 5
+    assert list(dosel.tabla_homologacion()["Cobertura CLC Colombia"])[:2] == ["2.3.1 Pastos limpios",
+                                                                             "2.3.2 Pastos arbolados"]
+
+
 def test_reglas_de_bosque_area_minima_y_galeria():
     import numpy as np
     from rasterio.transform import from_origin
