@@ -2,9 +2,11 @@
 """
 Exportación a Excel del Plan de Compensación Biótica.
 
-Arma un solo libro con las tablas del formato de informe (Tablas 3, 4, 9, 10,
-11, 14, 17, 18 y 19), más vedas, estado de amenaza de las especies, curvas de
-adicionalidad con gráficos nativos de Excel y fuentes.
+Arma un solo libro con las tablas que van en el PCCB (titular, coberturas y
+FCAFU, área a compensar por rango, tasa de pérdida, adicionalidad, alertas,
+iniciativas y especies para la compensación) y el estado de amenaza de las
+especies inventariadas, que sustenta el criterio b. Las vedas tienen su propia
+herramienta y su propio Excel.
 
 Los cálculos de FCAFU, ATC y adicionalidad se escriben como FÓRMULAS de Excel
 que apuntan a sus insumos (A, B, C, áreas, tasas y parámetros), así el libro
@@ -17,7 +19,7 @@ import io
 from datetime import date
 
 from openpyxl import Workbook
-from openpyxl.chart import BarChart, LineChart, Reference
+from openpyxl.chart import BarChart, Reference
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
@@ -394,62 +396,6 @@ def build_excel(datos):
     hd.nota("Conservar: ha × [1 − (1 − TPACB)ⁿ] × efectividad.  Restaurar: ha × [1 − e^(−k·n)] × efectividad "
             "(Chapman-Richards, recuperación de cobertura).  Mix: mitad del ATC en cada estrategia.")
 
-    # ── 5. Curvas (datos con fórmulas + gráficos nativos) ────────────────────
-    hv = Hoja(wb, "Curvas", "Ganancia de cobertura por hectárea compensada", sub, [10, 18, 18, 4, 10, 18, 18])
-    ref_fc = f"Adicionalidad!{C_FC}"
-    ref_fr = f"Adicionalidad!{C_FR}"
-    ref_k = f"Adicionalidad!{C_K}"
-    tasa_mun = "Adicionalidad!$C$" + str(_fila_tasa_municipio(hd.ws))
-    inicio = hv.fila
-    max_anios = prm["max_anios"]
-
-    def _filas_curva(n_anios, fila0):
-        out = []
-        for a in range(n_anios + 1):
-            out.append([a, f"=(1-(1-{tasa_mun})^A{fila0 + a})*{ref_fc}",
-                        f"=(1-EXP(-{ref_k}*A{fila0 + a}))*{ref_fr}"])
-        return out
-
-    p15, u15 = hv.tabla("Curva a 15 años", ["Año", "Conservar (ha/ha)", "Restaurar (ha/ha)"],
-                        _filas_curva(15, hv.fila + 2), formatos={1: FMT_HA4, 2: FMT_HA4})
-    lc = LineChart()
-    lc.add_data(Reference(hv.ws, min_col=2, max_col=3, min_row=p15 - 1, max_row=u15), titles_from_data=True)
-    lc.set_categories(Reference(hv.ws, min_col=1, min_row=p15, max_row=u15))
-    _estilo_grafico(lc, f"Ganancia de cobertura — 15 años ({p.get('ecosistema', '')})",
-                    "Años", "ha adicionales / ha compensada")
-    _colores_series(lc)
-
-    # Curva completa en columnas E:G (al lado), con su gráfico debajo del primero
-    fila_full0 = inicio + 2
-    hv.ws.cell(row=inicio, column=5, value=f"Curva hasta estabilización ({max_anios} años)").font = _font(bold=True, color=MORADO)
-    for j, hdr in enumerate(["Año", "Conservar (ha/ha)", "Restaurar (ha/ha)"], start=5):
-        c = hv.ws.cell(row=inicio + 1, column=j, value=hdr)
-        c.font = _font(bold=True, color="FFFFFF")
-        c.fill = PatternFill("solid", fgColor=MORADO)
-        c.alignment = Alignment(horizontal="center", wrap_text=True)
-        c.border = BORDE_CELDA
-    for a in range(max_anios + 1):
-        fr = fila_full0 + a
-        vals = [a, f"=(1-(1-{tasa_mun})^E{fr})*{ref_fc}", f"=(1-EXP(-{ref_k}*E{fr}))*{ref_fr}"]
-        for j, v in enumerate(vals, start=5):
-            c = hv.ws.cell(row=fr, column=j, value=v)
-            c.font = _font()
-            c.border = BORDE_CELDA
-            if j > 5:
-                c.number_format = FMT_HA4
-            if a % 2:
-                c.fill = PatternFill("solid", fgColor=LAVANDA)
-    lc2 = LineChart()
-    lc2.add_data(Reference(hv.ws, min_col=6, max_col=7, min_row=inicio + 1, max_row=fila_full0 + max_anios),
-                 titles_from_data=True)
-    lc2.set_categories(Reference(hv.ws, min_col=5, min_row=fila_full0, max_row=fila_full0 + max_anios))
-    _estilo_grafico(lc2, "Ganancia de cobertura — hasta estabilización", "Años", "ha adicionales / ha compensada")
-    _colores_series(lc2)
-    # Los datos de la curva completa ocupan E:G; los gráficos van a la derecha
-    hv.ws.add_chart(lc, "I4")
-    hv.ws.add_chart(lc2, "I24")
-    hv.ws.column_dimensions["H"].width = 3
-
     # ── 6. Especies y amenaza ────────────────────────────────────────────────
     he = Hoja(wb, "Especies y amenaza", "Estado de amenaza y veda de las especies inventariadas", sub,
               [30, 22, 18, 14, 14, 14, 26, 12])
@@ -475,25 +421,6 @@ def build_excel(datos):
                 color="1E7B34", italica=False)
     he.nota("Leyenda de colores: rojo = CR / Apéndice I / veda; naranja = EN / Apéndice II; "
             "amarillo = VU / Apéndice III; verde = NT y LC; gris = no aplica.")
-
-    # ── 7. Vedas ─────────────────────────────────────────────────────────────
-    hve = Hoja(wb, "Vedas", "Especies en veda y obligaciones", sub, [22, 28, 10, 18, 28, 60])
-    if datos["vedas"]:
-        hve.tabla(
-            None, ["Cobertura", "Nombre científico", "N ind.", "Nivel de veda", "Norma", "Alerta"],
-            [[v["cobertura"], v["nombre"], v["n"], v["nivel"], v["norma"], v["alerta"]] for v in datos["vedas"]],
-            formatos={2: FMT_ENTERO}, colorear={3}, ajustar={4, 5},
-        )
-        for titulo, items in datos["obligaciones"]:
-            hve.subtitulo(titulo)
-            for k, it in enumerate(items, start=1):
-                hve.nota(f"{k}. {it}", color=TEXTO, italica=False)
-            hve.espacio()
-    else:
-        hve.nota("No se detectaron especies en veda (nacional ni regional) en el inventario.",
-                 color="1E7B34", italica=False)
-    hve.nota("Las vedas no modifican el FCAFU ni el área de compensación, pero generan obligaciones "
-             "procedimentales ante la CAR. Verifica la norma vigente al momento de radicar.")
 
     # ── 8. Iniciativas de conservación (Tabla 19) ────────────────────────────
     hi = Hoja(wb, "Iniciativas", "Iniciativas de conservación existentes", sub, [26, 30, 40, 26, 18])
@@ -533,11 +460,6 @@ def build_excel(datos):
     # ── Alertas recientes (MapBiomas Alerta) ─────────────────────────────────
     _hojas_alertas(wb, sub, datos.get("alertas"))
 
-    # ── 10. Fuentes ──────────────────────────────────────────────────────────
-    hf = Hoja(wb, "Fuentes", "Metodología y fuentes", sub, [120])
-    for f in datos["fuentes"]:
-        hf.nota(f, color=TEXTO, italica=False)
-
     # ── Resumen (se llena al final para poder enlazar a las otras hojas) ─────
     h = resumen
     h.tabla(
@@ -567,6 +489,10 @@ def build_excel(datos):
     )
     for fila in (h.fila - 3, h.fila - 2):          # las dos últimas son conteos
         h.ws.cell(row=fila, column=2).number_format = FMT_ENTERO
+    h.subtitulo("Fuentes y metodología")
+    for f in datos["fuentes"]:
+        h.nota(f, color=TEXTO, italica=False, alto=14 * (len(f) // 110 + 1) + 4)
+    h.espacio()
     h.subtitulo("Contenido del libro")
     for ws in wb.worksheets[1:]:
         c = h.ws.cell(row=h.fila, column=1, value=ws.title)
@@ -603,32 +529,3 @@ def _hojas_alertas(wb, sub, al):
     h.nota("Fuente: Proyecto MapBiomas Alerta Colombia - Sistema de validación y refinamiento de "
            "alertas de pérdida de vegetación natural. https://plataforma.colombia.alerta.mapbiomas.org "
            f"(consulta: {al['fecha']:%d/%m/%Y}).", alto=28)
-    h.espacio()
-    if al["detalle"].empty:
-        return
-    h.tabla("Todas las causas", list(al["vectores"].columns), al["vectores"].values.tolist(),
-            formatos={3: FMT_ENTERO, 4: "#,##0.00", 5: "0.0"})
-    h.tabla("Hectáreas por año de detección", list(al["por_anio"].columns),
-            al["por_anio"].values.tolist())
-
-    det = al["detalle"]
-    hd = Hoja(wb, "Detalle alertas", "Detalle de las alertas", sub, [22, 32, 14, 14, 8, 16, 16, 18, 18])
-    hd.tabla(None, list(det.columns),
-             [[None if v != v else v for v in fila] for fila in det.values.tolist()],
-             alto_encabezado=36)
-    hd.ws.freeze_panes = "A5"
-
-
-# ── utilidades internas ──────────────────────────────────────────────────────
-def _fila_tasa_municipio(ws):
-    for row in ws.iter_rows(min_col=1, max_col=1):
-        if row[0].value == "Municipio":
-            return row[0].row
-    return 1
-
-
-def _colores_series(ch):
-    for s, color in zip(ch.series, (MORADO_OSCURO, "9B6FE8")):
-        s.graphicalProperties.line.solidFill = color
-        s.graphicalProperties.line.width = 28000
-        s.smooth = False

@@ -279,7 +279,8 @@ def test_plancha_oficial_y_texto_sugerido():
     t = sal.texto_sugerido(res, ["Pastos limpios"], F, {"Rango 1": 3.2})
     assert "IDEAM frente a 10 m · Rango 1" in set(t["Sección"])
     xl = pd.ExcelFile(io.BytesIO(sal.excel(res, ["Pastos limpios"], F)))
-    assert {"Texto sugerido", "IDEAM vs ESA Rango 1", "Homologación IDEAM-ESA"} <= set(xl.sheet_names)
+    assert xl.sheet_names == ["Composición fauna", "Probabilidad", "Especies de interés", "Fauna esperada",
+                              "Medidas por rango", "Anexo fauna potencial", "Anexo fuentes GBIF"]
     zp = zipfile.ZipFile(io.BytesIO(sal.zip_todo(res, ["Pastos limpios"], F, mapas, base="AEE_Prueba")))
     assert "mapas/proyecto.jpg" in zp.namelist() and "AEE_Prueba.xlsx" in zp.namelist()
 
@@ -351,15 +352,17 @@ def test_word_por_items_del_plan_con_cobertura_y_perdida():
     res["cambio"] = {r1: {"ultimo_hansen": 2025, "bosque_2000_ha": 50.0,
                           "tabla_perdida": pd.DataFrame({"Año": [2001, 2024], "Pérdida de bosque (ha)": [6.0, 4.0]})}}
     t = sal._perdida_rangos(res)
-    assert t.iloc[-1, 1] == "0,800 %"            # 10 ha / 50 ha / 25 años
+    assert len(t) == 6 and t["Periodo"].iloc[-1] == "Total" and t.iloc[-1, 1] == "10,0"
     d = docx.Document(io.BytesIO(sal.word(res, ["Pastos limpios"], {}, F, {r1: 8.05})))
     titulos = [p.text for p in d.paragraphs if p.style.name.startswith("Heading")]
-    for t in ["¿Dónde compensar?", "Zonificación potencial de AEE", "Composición de fauna registrada",
-              "Especies de interés para la conservación", "¿Cómo compensar?",
-              "Zonificación de las acciones de compensación", "Análisis de adicionalidad",
-              "Cobertura natural y pérdida de bosque dentro del AEE"]:
-        assert t in titulos, t
-    assert not any(t.startswith("Anexo") for t in titulos)
+    claves = ["¿Dónde compensar? · Zonificación potencial de AEE", "RANGO 1",
+              "Caracterización de fauna asociada a las AEE del municipio y la subzona hidrográfica",
+              "Composición de fauna registrada", "Especies de interés para la conservación",
+              "Fauna esperada en la cobertura objetivo",
+              "¿Cómo compensar? · Zonificación de las acciones de compensación",
+              "Análisis de adicionalidad · Cobertura natural y pérdida de bosque dentro del AEE", "Bibliografía"]
+    assert [x for x in titulos if x in claves] == claves      # en el orden del plan
     texto = " ".join(p.text for p in d.paragraphs)
-    assert "Esri" not in texto and "de 6 ha en 2001–2005 a 4 ha en 2021–2025" in texto
-    assert titulos.index("¿Dónde compensar?") < titulos.index("¿Cómo compensar?") < titulos.index("Análisis de adicionalidad")
+    assert "Esri" not in texto and "Anexo" not in texto
+    assert "10 ha en el rango 1 (4 ha en 2021–2025)" in texto
+    assert len(d.tables) == 6      # composición, probabilidad, interés, esperada, medidas, pérdida
