@@ -132,6 +132,14 @@ class Hoja:
     def espacio(self, n=1):
         self.fila += n
 
+    def tabla_df(self, titulo, df):
+        """Tabla de un DataFrame (textos largos con ajuste de línea)."""
+        largos = {j for j, c in enumerate(df.columns)
+                  if df[c].dtype == object and df[c].astype(str).str.len().max() > 30}
+        return self.tabla(titulo, [str(c) for c in df.columns],
+                          [[None if v != v else v for v in fila] for fila in df.values.tolist()],
+                          ajustar=largos, alto_encabezado=36)
+
     def tabla(self, titulo, encabezados, filas, formatos=None, total=None,
               colorear=None, ajustar=None, alto_encabezado=32):
         """
@@ -298,7 +306,7 @@ def build_excel(datos):
     ha = Hoja(wb, "ATC por rango", "Área total a compensar por jerarquía de zonificación", sub, [14, 70, 18, 16])
     rangos = datos["rangos"]
     ha.tabla(
-        "Tabla 9. Rangos geográficos para la delimitación de la zonificación potencial",
+        "Tabla 11. Rangos geográficos para la delimitación de la zonificación potencial",
         ["N°", "Rango geográfico", "Factor adicional al FCAFU"],
         [[i + 1, r["descripcion"], "FCAFU" if not r["factor"] else f"FCAFU + {r['factor']:g}".replace(".", ",")]
          for i, r in enumerate(rangos)],
@@ -311,7 +319,7 @@ def build_excel(datos):
         filas11.append([f"Jerarquía {i + 1}", r["factor"],
                         f"=SUMPRODUCT({rango_at},{rango_fc}+B{fr})"])
     p11, u11 = ha.tabla(
-        "Tabla 11. Área total a compensar por jerarquía de zonificación",
+        "Área total a compensar por jerarquía (columna Total de la Tabla 11)",
         ["Rango", "Factor adicional", "ATC total (ha)"],
         filas11, formatos={1: "0.0", 2: FMT_HA},
     )
@@ -340,7 +348,7 @@ def build_excel(datos):
 
     tasas = datos["tasas"]
     hd.tabla(
-        "Tabla 17. Tasa de pérdida anual de cobertura boscosa (TPACB)",
+        "Tabla 21. Tasa de pérdida anual de cobertura boscosa (TPACB)",
         ["Escala", "Nombre", "TPACB (%)"],
         [["Municipio", municipio, tasas["municipio"]],
          ["Subzona hidrográfica", p.get("szh", "n/d"), tasas["szh"]],
@@ -362,7 +370,7 @@ def build_excel(datos):
             f"=B{fr}*(1-EXP(-{C_K}*{n_t}))*{C_FR}",
         ])
     p19, u19 = hd.tabla(
-        f"Tabla 20. Proyección de adicionalidad para preservación y restauración a {n_t} años",
+        f"Tabla 25. Proyección de adicionalidad para preservación y restauración a {n_t} años",
         ["Rango", "ATC (ha)", "TPACB (%)", "Adicionalidad por preservar el primer año (ha/año)",
          f"Adicionalidad por preservar a {n_t} años (ha)", f"Adicionalidad por restaurar a {n_t} años (ha)"],
         filas19, formatos={1: FMT_HA, 2: FMT_PCT, 3: FMT_HA, 4: FMT_HA, 5: FMT_HA}, alto_encabezado=44,
@@ -373,6 +381,24 @@ def build_excel(datos):
             "efectividad.  Ecuación 5. Adicionalidad por restaurar acumulada a n años (ha) = "
             "ATC × [1 − e^(−k·n)] × efectividad, con k de Poorter et al. (2021) para el ecosistema elegido.", alto=54)
 
+
+    aee = datos.get("aee") or {}
+    if aee.get("perdida"):
+        hd.espacio()
+        hd.tabla_df(*aee["perdida"])
+        hd.nota("Fuente: Hansen et al. (2013), Global Forest Change v1.13, dentro del AEE de cada rango. Cuenta como "
+                "bosque los píxeles de 30 m con dosel > 30 % en 2000, incluidos árboles de potreros: se usa para la "
+                "tendencia, no para comparar su área con la del IDEAM.", alto=28)
+    if aee.get("fauna"):
+        hfa = Hoja(wb, "Fauna AEE", "Caracterización de fauna asociada al AEE", sub, [16, 30, 22, 18, 16, 60])
+        for titulo, df in aee["fauna"]:
+            hfa.tabla_df(titulo, df)
+            hfa.espacio()
+        hfa.nota("Fuente: registros de GBIF dentro del AEE. El listado completo y los registros están en el Excel "
+                 "«Especies y GBIF».")
+    if aee.get("medidas"):
+        hme = Hoja(wb, "Medidas por rango", "Zonificación de las acciones de compensación", sub, [40, 26, 26, 26])
+        hme.tabla_df(*aee["medidas"])
 
     # ── 6. Especies y amenaza ────────────────────────────────────────────────
     he = Hoja(wb, "Especies y amenaza", "Estado de amenaza y veda de las especies inventariadas", sub,
@@ -404,7 +430,7 @@ def build_excel(datos):
     hi = Hoja(wb, "Iniciativas", "Iniciativas de conservación existentes", sub, [26, 30, 40, 26, 18])
     if datos["iniciativas"]:
         hi.tabla(
-            "Tabla 19. Iniciativas de conservación existentes en el municipio, zona y subzona hidrográfica",
+            "Tabla 24. Iniciativas de conservación existentes en el municipio, zona y subzona hidrográfica",
             ["Figura", "Categoría", "Nombre", "Entidad", "Niveles"],
             [[i["figura"], i["categoria"], i["nombre"], i["entidad"], i["niveles"]] for i in datos["iniciativas"]],
             ajustar={0, 1, 2, 3},
@@ -424,7 +450,7 @@ def build_excel(datos):
     hz_ = Hoja(wb, "Especies compensación", "Especies para la compensación", sub, [30, 30, 22, 18, 20, 16, 34])
     if filas_zv:
         hz_.tabla(
-            f"Tabla 14. Especies seleccionadas para compensación — {titulo_zv}",
+            f"Tabla 18. Especies seleccionadas para compensación — {titulo_zv}",
             ["Zona de vida", "Nombre científico", "Nombre común", "Familia", "Grupo sucesional",
              "Amenaza (IUCN / Nacional)", "Origen"],
             [[e["zona"], e["nombre"], e["comun"], e["familia"], e["grupo"], e["amenaza"],
@@ -437,6 +463,10 @@ def build_excel(datos):
 
     # ── Alertas recientes (MapBiomas Alerta) ─────────────────────────────────
     _hojas_alertas(wb, sub, datos.get("alertas"))
+
+    orden = ["Resumen", "Coberturas y FCAFU", "ATC por rango", "Fauna AEE", "Especies compensación",
+             "Medidas por rango", "Adicionalidad", "Alertas recientes", "Iniciativas", "Especies y amenaza"]
+    wb._sheets.sort(key=lambda w: orden.index(w.title) if w.title in orden else len(orden))
 
     # ── Resumen (se llena al final para poder enlazar a las otras hojas) ─────
     h = resumen
@@ -498,7 +528,7 @@ def _hojas_alertas(wb, sub, al):
         h.nota("No se pudieron consultar las alertas al generar este archivo.",
                color="A04A00", italica=False)
         return
-    h.tabla("Tabla 18. Alertas de pérdida de vegetación natural por unidad espacial",
+    h.tabla("Tabla 23. Alertas de pérdida de vegetación natural por unidad espacial",
             list(al["principal"].columns), al["principal"].values.tolist(),
             formatos={3: "#,##0.0"}, ajustar={0, 2, 4}, alto_encabezado=48)
     h.subtitulo("Texto para el plan")

@@ -675,25 +675,39 @@ def tabla_esperada(F, n=40):
 # ═════════════════════════════════════════════════════════════════════════════
 # Excel
 # ═════════════════════════════════════════════════════════════════════════════
-def excel(res, objetivos, F=None, atc_por_rango=None):
-    """Solo las tablas que van en el PCCB (en el orden del plan) y, al final, dos anexos de soporte."""
+def tablas_plan(res, objetivos, F=None):
+    """
+    Tablas del AEE que van en el PCCB, con la numeración del plan, para el Excel del plan de compensación:
+    {"fauna": [(título, df), ...], "medidas": (título, df) | None, "perdida": (título, df) | None}.
+    """
+    out = {"fauna": [], "medidas": None, "perdida": None}
+    if F:
+        esp, col, nom = F["esp"], F["col_prob"], F["nombre_obj"].lower()
+        te = tabla_esperada(F, 40)
+        out["fauna"] = [
+            ("Tabla 12. Composición de la fauna registrada en el AEE por grupo taxonómico",
+             resumen_grupos(esp, F["areas"])),
+            (f"Tabla 13. Especies por probabilidad de presencia en {nom}", af.resumen_probabilidad(esp, col)),
+            ("Tabla 14. Especies de fauna de interés para la conservación en el AEE", tabla_interes_agrupada(F)),
+            (f"Tabla 15. Especies con probabilidad alta de presencia en {nom} ({len(te)} con más registros)", te),
+        ]
+    tm = _medidas_rangos(res)
+    if not tm.empty:
+        out["medidas"] = ("Tabla 20. Área del AEE según la medida que admite su cobertura", tm)
+    tp = _perdida_rangos(res)
+    if not tp.empty:
+        out["perdida"] = (f"Tabla 22. Pérdida de bosque (dosel > {aee_cambio.TREECOVER_UMBRAL} % en 2000) dentro del "
+                          "AEE por periodo", tp)
+    return out
+
+
+def excel_fauna(F):
+    """Un solo Excel de respaldo: la fauna potencial completa, los registros de GBIF y sus conjuntos de datos."""
     from openpyxl.styles import Alignment, Font, PatternFill
-    hojas = {}
-    if F:
-        esp, col = F["esp"], F["col_prob"]
-        hojas["Composición fauna"] = resumen_grupos(esp, F["areas"])
-        hojas["Probabilidad"] = af.resumen_probabilidad(esp, col)
-        hojas["Especies de interés"] = tabla_interes_agrupada(F)
-        hojas["Fauna esperada"] = tabla_esperada(F, 40)
-    if not _medidas_rangos(res).empty:
-        hojas["Medidas por rango"] = _medidas_rangos(res)
-    if not _perdida_rangos(res).empty:
-        hojas["Pérdida de bosque AEE"] = _perdida_rangos(res)
-    if F:
-        hojas["Anexo fauna potencial"] = af.ordenar_por_probabilidad(esp, col)[columnas_especies(F)]
-        hojas["Anexo fuentes GBIF"] = F["fuentes"]
-    if not hojas:
-        hojas["Rangos AEE"] = tabla_rangos(res, objetivos, atc_por_rango)
+    esp, col = F["esp"], F["col_prob"]
+    hojas = {"Fauna potencial": af.ordenar_por_probabilidad(esp, col)[columnas_especies(F)],
+             "Registros GBIF": F["pts_cob"].drop(columns=["speciesKey", "geometry"], errors="ignore"),
+             "Fuentes GBIF": F["fuentes"]}
     buf = io.BytesIO()
     with pd.ExcelWriter(buf, engine="openpyxl") as w:
         for nombre, df in hojas.items():
@@ -1128,13 +1142,15 @@ def word(res, objetivos, mapas, F=None, atc_por_rango=None):
 # ═════════════════════════════════════════════════════════════════════════════
 def zip_todo(res, objetivos, F=None, mapas=None, atc_por_rango=None, extras=None, base=None):
     """
-    ZIP con el Excel y el Word (solo lo que va en el PCCB), el KMZ y las figuras del plan.
+    ZIP con el Word (solo lo que va en el PCCB), el Excel de especies y GBIF, el KMZ y las figuras del plan.
+    Las tablas del AEE van en el Excel del plan de compensación, que se agrega desde la pestaña Exportar.
     `extras`: {nombre_archivo: bytes} que se agregan tal cual (p. ej. el Excel del plan).
     """
     mapas = mapas if mapas is not None else todos_los_mapas(res, F, objetivos)
     base = base or f"AEE_fauna_{res['ubic']['municipio']}".replace(" ", "_")
     archivos = dict(extras or {})
-    archivos[f"{base}.xlsx"] = excel(res, objetivos, F, atc_por_rango)
+    if F:
+        archivos["Especies_y_GBIF.xlsx"] = excel_fauna(F)
     archivos[f"{base}.docx"] = word(res, objetivos, mapas, F, atc_por_rango)
     archivos[f"{base}.kmz"] = kmz(res, objetivos, F)
     for nombre, img in mapas.items():

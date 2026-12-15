@@ -174,11 +174,14 @@ def test_word_excel_zip_con_y_sin_fauna():
         mapas = sal.todos_los_mapas(res, fauna, ["Pastos limpios"], fondo=False)
         assert "general" not in mapas and "coberturas Rango 1" in mapas
         assert sal.word(res, ["Pastos limpios"], mapas, fauna, {"Rango 1": 8.05})[:2] == b"PK"
-        assert sal.excel(res, ["Pastos limpios"], fauna)[:2] == b"PK"
+        tp = sal.tablas_plan(res, ["Pastos limpios"], fauna)
+        assert len(tp["fauna"]) == (4 if fauna else 0) and tp["medidas"][0].startswith("Tabla 20")
         z = sal.zip_todo(res, ["Pastos limpios"], fauna, mapas, {"Rango 1": 8.05})
         z = sal.agregar_al_zip(z, {"plan.xlsx": b"x"})
         nombres = zipfile.ZipFile(io.BytesIO(z)).namelist()
-        assert {"plan.xlsx", "AEE_fauna_Prueba.kmz", "AEE_fauna_Prueba.docx", "AEE_fauna_Prueba.xlsx",
+        assert [n for n in nombres if n.endswith(".xlsx")] == (["Especies_y_GBIF.xlsx", "plan.xlsx"] if fauna
+                                                              else ["plan.xlsx"])
+        assert {"plan.xlsx", "AEE_fauna_Prueba.kmz", "AEE_fauna_Prueba.docx",
                 "LEEME.txt"} <= set(nombres) and not any(n.startswith("datos/") for n in nombres)
     t = sal.tabla_rangos(res, ["Pastos limpios"], {"Rango 1": 8.05})
     assert t["Área a compensar ATC (ha)"].iloc[0] == pytest.approx(8.05)
@@ -278,11 +281,10 @@ def test_plancha_oficial_y_texto_sugerido():
     assert all(sal.extension(v) == "jpg" for v in mapas.values())
     t = sal.texto_sugerido(res, ["Pastos limpios"], F, {"Rango 1": 3.2})
     assert "IDEAM frente a 10 m · Rango 1" in set(t["Sección"])
-    xl = pd.ExcelFile(io.BytesIO(sal.excel(res, ["Pastos limpios"], F)))
-    assert xl.sheet_names == ["Composición fauna", "Probabilidad", "Especies de interés", "Fauna esperada",
-                              "Medidas por rango", "Anexo fauna potencial", "Anexo fuentes GBIF"]
+    xl = pd.ExcelFile(io.BytesIO(sal.excel_fauna(F)))
+    assert xl.sheet_names == ["Fauna potencial", "Registros GBIF", "Fuentes GBIF"]
     zp = zipfile.ZipFile(io.BytesIO(sal.zip_todo(res, ["Pastos limpios"], F, mapas, base="AEE_Prueba")))
-    assert "mapas/proyecto.jpg" in zp.namelist() and "AEE_Prueba.xlsx" in zp.namelist()
+    assert "mapas/proyecto.jpg" in zp.namelist() and "Especies_y_GBIF.xlsx" in zp.namelist()
 
 
 def test_geometrias_coberturas_kmz_y_corridas():

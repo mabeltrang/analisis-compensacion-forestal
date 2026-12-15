@@ -172,7 +172,8 @@ def salidas(cl, res, objetivos, atc_por_rango=None, datos_uicn=None, id_uicn="",
     F = proc.fauna_para(res, objetivos, datos_uicn) if objetivos else None
     mapas = sal.todos_los_mapas(res, F, objetivos, info=info)
     s = {"F": F, "mapas": mapas,
-         "excel": sal.excel(res, objetivos, F, atc_por_rango),
+         "excel": sal.excel_fauna(F) if F else None,
+         "tablas_plan": sal.tablas_plan(res, objetivos, F),
          "word": sal.word(res, objetivos, mapas, F, atc_por_rango),
          "kmz": sal.kmz(res, objetivos, F)}
     base = f"AEE_fauna_{_slug(info['proyecto'])}" if info and info.get("proyecto") else None
@@ -250,18 +251,18 @@ def render(key, atc_por_rango=None, prefijo_archivo=None):
     F = s["F"]
     base = prefijo_archivo or f"AEE_fauna_{_slug(u['municipio'])}"
 
-    st.download_button("📦 Descargar todo (ZIP: Excel, Word, KMZ y figuras)", s["zip"], f"{base}.zip",
-                       "application/zip", type="primary", key=f"{key}_zip", width="stretch")
     d = st.columns(3)
-    d[0].download_button("📊 Excel", s["excel"], f"{base}.xlsx",
-                         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", key=f"{key}_xlsx",
-                         width="stretch")
-    d[1].download_button("📝 Word (texto para el PCCB)", s["word"], f"{base}.docx",
+    d[0].download_button("📝 Word (texto para el PCCB)", s["word"], f"{base}.docx",
                          "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                          key=f"{key}_docx", width="stretch")
-    d[2].download_button("🌍 KMZ con todo (AEE, coberturas, registros)", s["kmz"], f"{base}.kmz",
+    if s["excel"]:
+        d[1].download_button("📊 Especies y GBIF (Excel)", s["excel"], f"Especies_y_GBIF_{base}.xlsx",
+                             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                             key=f"{key}_xlsx", width="stretch")
+    d[2].download_button("🌍 KMZ (AEE, coberturas, registros)", s["kmz"], f"{base}.kmz",
                          "application/vnd.google-earth.kmz", key=f"{key}_kmz", width="stretch")
-
+    st.caption("Las tablas del AEE para el plan van en el Excel del plan de compensación, y todo junto en el ZIP "
+               "de la pestaña **Exportar**.")
     st.caption("En pantalla y en las descargas va solo lo que se usa en el PCCB, en el orden del plan.")
     rangos = list(res["zonas"])
     r1 = rangos[0]

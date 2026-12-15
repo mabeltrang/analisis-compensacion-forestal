@@ -2529,17 +2529,19 @@ with tab5:
         if _key_ini not in st.session_state:
             st.warning("No se pudieron obtener las iniciativas de conservación desde GEE, así que el Excel "
                        "saldrá sin ellas. Usa «Reintentar consulta» en la sección Contexto y vuelve a descargar.")
-        _excel_plan = _build_excel_informe(_datos_excel())
         _salidas_aee, _trabajo_aee = aee_ui.zip_listo("aee", _atc_por_rango)
+        _datos_xl = _datos_excel()
+        _datos_xl["aee"] = _salidas_aee["tablas_plan"] if _salidas_aee else None
+        _excel_plan = _build_excel_informe(_datos_xl)
         if _salidas_aee:
             from core.aee_salidas import agregar_al_zip
             st.download_button(
-                label="📦 Descargar todo (ZIP): plan, AEE, fauna, KMZ y mapas",
+                label="📦 Descargar todo (ZIP): Excel del plan, Word, especies y GBIF, KMZ y mapas",
                 data=agregar_al_zip(_salidas_aee["zip"], {f"plan_compensacion_{nombre_mun}.xlsx": _excel_plan}),
                 file_name=f"compensacion_{nombre_mun}.zip", mime="application/zip", type="primary",
             )
-            st.caption("Un solo ZIP con el Excel del plan, el Excel y el Word del AEE y la fauna, el KMZ con todo "
-                       "(municipio, subzona, AEE por rango, coberturas y registros GBIF), los mapas y los CSV.")
+            st.caption("El ZIP trae: el Excel del plan con todas las tablas que van en el PCCB, el Word con los textos "
+                       "del AEE y la fauna, el Excel de especies y registros de GBIF (respaldo), el KMZ y las figuras.")
         elif _trabajo_aee and _trabajo_aee["estado"] == "corriendo":
             st.info(f"⏳ El AEE y la fauna se están calculando ({_trabajo_aee['avance']:.0%}). Cuando terminen, "
                     "aquí aparecerá el ZIP con todo; mientras tanto puedes bajar el Excel del plan.")
@@ -2550,10 +2552,11 @@ with tab5:
             mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         )
         st.caption(
-            "Un solo libro con las tablas del formato de informe: información del proyecto (T3), "
-            "coberturas (T4), FCAFU (T10), rangos y ATC (T9, T11), TPACB (T17), alertas (T18), iniciativas (T19), "
-            "adicionalidad (T20 y horizontes), curvas con gráficos, especies y amenaza, vedas, "
-            "especies para compensación (T14) y fuentes. Los cálculos van como fórmulas de Excel."
+            "Un solo libro con las tablas del PCCB y su numeración: titular (T3), coberturas (T4), área a compensar "
+            "(T10), rangos (T11), fauna del AEE (T12–T15, cuando termina el AEE), especies para compensación (T18), "
+            "medidas por rango (T20), TPACB (T21), pérdida de bosque en el AEE (T22), alertas (T23), iniciativas "
+            "(T24) y proyección de adicionalidad (T25), más el estado de amenaza del inventario. Los cálculos van "
+            "como fórmulas de Excel."
         )
     else:
         st.warning("⚠️ No hay resultados aún. Carga el KMZ y el inventario.")
