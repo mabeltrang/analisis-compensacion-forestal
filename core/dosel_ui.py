@@ -15,8 +15,8 @@ from core import dosel
 MAX_HA = 30_000
 
 
-def leer_poligonos(datos, nombre):
-    """KMZ, KML, shapefile en ZIP o GeoJSON → GeoDataFrame en EPSG:4326 con todas las capas del archivo."""
+def leer_poligonos(datos, nombre, tipos=("Polygon", "MultiPolygon")):
+    """KMZ, KML, shapefile en ZIP o GeoJSON → GeoDataFrame en EPSG:4326 con las geometrías de `tipos`."""
     import pyogrio
     with tempfile.TemporaryDirectory() as tmp:
         ruta = os.path.join(tmp, os.path.basename(nombre))
@@ -37,13 +37,15 @@ def leer_poligonos(datos, nombre):
         partes = [gpd.read_file(ruta, layer=c) for c in capas]
     gdf = pd.concat([p for p in partes if not p.empty], ignore_index=True) if partes else gpd.GeoDataFrame()
     gdf = gpd.GeoDataFrame(gdf, geometry="geometry", crs=partes[0].crs if partes else 4326)
-    gdf = gdf[gdf.geometry.notna() & gdf.geometry.geom_type.isin(["Polygon", "MultiPolygon"])]
+    gdf = gdf[gdf.geometry.notna() & gdf.geometry.geom_type.isin(list(tipos))]
     if gdf.empty:
-        raise ValueError("El archivo no trae polígonos.")
+        raise ValueError(f"El archivo {nombre} no trae geometrías del tipo esperado.")
     if gdf.crs is None:
         gdf = gdf.set_crs(4326)
     gdf = gdf.to_crs(4326)
-    gdf["geometry"] = gdf.geometry.force_2d().buffer(0)
+    gdf["geometry"] = gdf.geometry.force_2d()
+    if "Polygon" in tipos:
+        gdf["geometry"] = gdf.geometry.buffer(0)
     return gdf.reset_index(drop=True)
 
 
@@ -60,6 +62,8 @@ def render():
     area = st.file_uploader("Polígono del área", type=["kmz", "kml", "zip", "geojson", "json"], key="dosel_area")
     ref = st.file_uploader("Clasificación de referencia (opcional): polígonos con la clase de densidad de dosel",
                            type=["kmz", "kml", "zip", "geojson", "json"], key="dosel_ref")
+    dren = st.file_uploader("Drenajes (opcional): capa de drenajes del IGAC (líneas). Sin ella se usa MERIT Hydro",
+                            type=["kmz", "kml", "zip", "geojson", "json"], key="dosel_dren")
     ventana = st.select_slider("Ventana para calcular la densidad de dosel", options=[30, 50, 70, 90], value=50,
                                format_func=lambda v: f"{v} m")
     with st.expander("Ajuste fino (calibración)"):
@@ -69,6 +73,9 @@ def render():
         c1, c2 = st.columns(2)
         ndvi_pasto = c1.number_input("NDVI de pasto sin árboles", 0.0, 0.6, 0.0, 0.02, format="%.2f")
         ndvi_copa = c2.number_input("NDVI de copa cerrada", 0.0, 0.95, 0.0, 0.02, format="%.2f")
+        upa = st.number_input("Cuenca mínima para que MERIT Hydro marque un drenaje (km²)", 0.1, 50.0,
+                              dosel.UPA_MIN_KM2, 0.5, format="%.1f",
+                              help="Más bajo marca quebradas más pequeñas. No se usa si subes la capa del IGAC.")
     if not st.button("Analizar coberturas", type="primary", disabled=area is None):
         if "dosel_res" not in st.session_state:
             return
@@ -81,7 +88,12 @@ def render():
                 st.error(f"El área tiene {ha:,.0f} ha; la prueba admite hasta {MAX_HA:,} ha.".replace(",", "."))
                 return
             with st.spinner("Descargando Sentinel-2 de época seca y clasificando…"):
-                res = dosel.analizar(geom, ventana, ndvi_pasto or None, ndvi_copa or None, capas=_capas(geom.wkb))
+                lineas = None
+                if dren is not None:
+                    lineas = dosel.drenajes_de_lineas(leer_poligonos(
+                        dren.getvalue(), dren.name, ("LineString", "MultiLineString", "Polygon", "MultiPolygon")))
+                res = dosel.analizar(geom, ventana, ndvi_pasto or None, ndvi_copa or None, capas=_capas(geom.wkb),
+                                     drenajes=lineas, upa_min_km2=upa)
             comp = None
             if ref is not None:
                 referencia, columna = dosel.preparar_referencia(leer_poligonos(ref.getvalue(), ref.name))
@@ -123,14 +135,18 @@ def render():
     d2.download_button("📊 Tabla (Excel)", xl.getvalue(), f"Coberturas_dosel_{nombre}.xlsx")
     with st.expander("Método y fuentes"):
         st.markdown(f"""
-1. **Imagen:** mediana de Sentinel-2 de época seca (enero a marzo de 2024 a 2026), sin nubes (Cloud Score+). En
-   época seca el pasto se seca y las copas siguen verdes.
+1. **Imagen:** Sentinel-2 de época seca (enero a marzo de 2024 a 2026), sin nubes (Cloud Score+). Por celda se
+   usa el NDVI del percentil 25, el momento más seco: el pasto está café y las copas siguen verdes.
 2. **Fracción de copa** de cada celda de 10 m por mezcla lineal del NDVI entre pasto sin árboles
    ({res['extremos'][0]:.2f}) y copa cerrada ({res['extremos'][1]:.2f}).
 3. **Densidad de dosel:** fracción media de copa en una ventana de {res['ventana_m']} m, cortada en las clases de
    la leyenda CORINE Land Cover para Colombia (< 10, 10–30, 30–50, 50–70 y ≥ 70 %). Agua, zonas urbanas y
    cultivos vienen de ESA WorldCover 2021.
 4. **Unidad mínima:** {dosel.UMC_HA:g} ha (mapa 1:10.000), con bordes suavizados.
+
+5. **Bosque:** una mancha con dosel ≥ 50 % es bosque solo si mide {dosel.BOSQUE_MIN_HA:g} ha o más (definición de
+   bosque natural del IDEAM: área mínima 1 ha, dosel ≥ 30 % y altura ≥ 5 m); si es más pequeña, queda en pastos
+   arbolados. Si toca un drenaje, es **bosque de galería y ripario**. Drenajes: {res['fuente_drenajes']}.
 
 Es una clasificación preliminar: delimita bien manchas de densidad de árboles, pero no reemplaza la
 verificación en campo.

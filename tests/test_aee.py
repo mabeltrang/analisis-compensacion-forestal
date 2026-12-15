@@ -411,7 +411,7 @@ def _capas_dosel():
     ndvi[20, 10] = 0.85                               # árbol suelto en el pasto: no alcanza la unidad mínima
     ndvi = np.round(ndvi * 250).astype("uint8")
     cero = np.zeros_like(ndvi)
-    return {"ndvi": ndvi, "r": cero, "g": cero, "b": cero, "esa": cero}
+    return {"ndvi": ndvi, "r": cero, "g": cero, "b": cero, "esa": cero, "upa": cero.astype("uint16")}
 
 
 def test_coberturas_por_densidad_de_dosel():
@@ -429,16 +429,49 @@ def test_coberturas_por_densidad_de_dosel():
     res = dosel.analizar(geom, 50, capas=(capas, transform))
     t = res["tabla"].set_index("Cobertura")
     assert t.loc["Total", "Área (ha)"] == pytest.approx(36, rel=0.03)
-    assert t.loc["Bosque denso o de galería", "Área (ha)"] > 12
+    assert t.loc["Bosque denso", "Área (ha)"] > 12
     # copa cerrada fijada más alta (calibración): el este baja de clase
     res2 = dosel.analizar(geom, 50, ndvi_copa=0.95, capas=(capas, transform))
     t2 = res2["tabla"].set_index("Cobertura")["Área (ha)"]
-    assert res2["extremos"] == (0.3, 0.95) and t2.get("Bosque denso o de galería", 0) < 3
-    assert t2["Vegetación secundaria o bosque abierto"] > 12
+    assert res2["extremos"] == (0.3, 0.95) and t2.get("Bosque denso", 0) < 3
+    assert t2["Bosque abierto o vegetación secundaria"] > 12
     with zipfile.ZipFile(io.BytesIO(dosel.kmz(res))) as z:
         kml = z.read("doc.kml").decode("utf-8")
-    assert "Bosque denso o de galería · dosel ≥ 70 %" in kml and 'id="d5"' in kml
+    assert "Bosque denso · dosel ≥ 70 %" in kml and 'id="d5"' in kml
     assert dosel.mapa(res)[:4] == b"\x89PNG" and dosel.imagen_satelite(res)[:4] == b"\x89PNG"
+
+
+def test_reglas_de_bosque_area_minima_y_galeria():
+    import numpy as np
+    from rasterio.transform import from_origin
+    from shapely.geometry import LineString, box
+    from core import dosel
+    paso = 10 / 111_320
+    t = from_origin(-75.4, 9.1, paso, paso)
+    geom = box(-75.4, 9.1 - 60 * paso, -75.4 + 60 * paso, 9.1)
+    ndvi = np.full((60, 60), 0.30)
+    ndvi[5:11, 5:11] = 0.85            # mancha de 60 × 60 m (0,36 ha): no alcanza 1 ha → pastos arbolados
+    ndvi[30:60, 0:30] = 0.85           # 9 ha de copa cerrada, lejos del drenaje → bosque denso
+    ndvi[0:60, 45:60] = 0.85           # 9 ha a lo largo del drenaje → bosque de galería
+    capas = {"ndvi": np.round(ndvi * 250).astype("uint8"), "esa": np.zeros((60, 60), "uint8"),
+             "upa": np.zeros((60, 60), "uint16")}
+    capas["upa"][:, 52] = 50          # MERIT: cauce con 5 km² de cuenca
+    for k in ("r", "g", "b"):
+        capas[k] = capas["esa"]
+    res = dosel.analizar(geom, 50, capas=(capas, t))
+    ha = res["tabla"].set_index("Cobertura")["Área (ha)"]
+    assert res["fuente_drenajes"].startswith("MERIT") and ha["Bosque de galería y ripario"] > 6
+    assert ha["Bosque denso"] > 6 and ha.get("Pastos arbolados", 0) > 0.1
+    # la mancha pequeña no queda como bosque
+    peq = res["poligonos"][res["poligonos"].intersects(box(-75.4 + 6 * paso, 9.1 - 10 * paso,
+                                                            -75.4 + 10 * paso, 9.1 - 6 * paso))]
+    assert not set(peq["codigo"]) & {4, 5, 9}
+    # con una capa del IGAC que no toca nada, no hay galería
+    lejos = gpd.GeoDataFrame(geometry=[LineString([(-75.5, 9.0), (-75.49, 9.01)])], crs=4326)
+    res2 = dosel.analizar(geom, 50, capas=(capas, t), drenajes=dosel.drenajes_de_lineas(lejos))
+    assert "Bosque de galería y ripario" not in set(res2["tabla"]["Cobertura"]) and res2["fuente_drenajes"] == "IGAC (capa subida)"
+    with zipfile.ZipFile(io.BytesIO(dosel.kmz(res))) as z:
+        assert "Drenajes: MERIT" in z.read("doc.kml").decode("utf-8")
 
 
 def test_comparacion_con_referencia_de_dosel():

@@ -3,14 +3,17 @@
 Coberturas por densidad de dosel (Google Earth Engine).
 
 Método (el mismo de la fotointerpretación por densidad de copas, con la fracción de copa medida por satélite):
-1. Imagen: mediana de Sentinel-2 de época seca (enero a marzo de 2024, 2025 y 2026), sin nubes (Cloud Score+).
-   En época seca el pasto se seca y las copas siguen verdes: es cuando más se diferencian.
+1. Imagen: Sentinel-2 de época seca (enero a marzo de 2024, 2025 y 2026), sin nubes (Cloud Score+). Por celda se
+   toma el NDVI del percentil 25: el momento más seco, cuando el pasto está café y las copas siguen verdes.
 2. Fracción de copa de cada celda de 10 m por mezcla lineal del NDVI entre dos extremos: pasto sin árboles y copa
-   cerrada, tomados de la misma zona (percentiles 5 y 95 del NDVI) o fijados a mano para calibrar.
+   cerrada, tomados de la misma zona (percentiles 5 y 99 del NDVI) o fijados a mano para calibrar.
 3. Densidad de dosel: fracción media de copa en una ventana móvil (por defecto 50 m).
 4. Clases por densidad con los cortes de CORINE Land Cover para Colombia: < 10, 10–30, 30–50, 50–70 y ≥ 70 %.
    Agua, zonas urbanas y cultivos se toman de ESA WorldCover.
-5. La densidad se interpola a celdas de 2–5 m para que los límites sigan sus curvas; unidad mínima de 0,25 ha
+5. Reglas de bosque: una mancha de dosel ≥ 50 % solo es bosque si mide 1 ha o más (definición de bosque del
+   IDEAM); si es más pequeña, es parte de los pastos arbolados. Si toca un drenaje (IGAC subido por el usuario o
+   MERIT Hydro), es bosque de galería y ripario.
+6. La densidad se interpola a celdas de 2–5 m para que los límites sigan sus curvas; unidad mínima de 0,25 ha
    (mapa 1:10.000).
 """
 import io
@@ -26,7 +29,11 @@ WORLDCOVER = "ESA/WorldCover/v200"
 EPOCA_SECA = ("2024-01-01", "2026-04-01", 1, 3)      # desde, hasta, mes inicial, mes final
 MARGEN_CELDAS = 30                                   # 300 m alrededor: entra a los percentiles del NDVI
 NDVI_LIMITES_PASTO = (0.10, 0.50)
-NDVI_LIMITES_COPA = (0.60, 0.92)
+NDVI_LIMITES_COPA = (0.65, 0.92)
+MERIT = "MERIT/Hydro/v1_0_1"
+BOSQUE_MIN_HA = 1.0          # IDEAM: bosque natural con área mínima de 1 ha, dosel ≥ 30 % y altura ≥ 5 m
+UPA_MIN_KM2 = 1.0            # cuenca mínima para que MERIT Hydro marque un drenaje
+DRENAJE_BUFFER_M = 30        # franja a cada lado de un drenaje del IGAC
 ESCALA_M = 10
 CORTES = (10, 30, 50, 70)
 UMC_HA = 0.25
@@ -34,15 +41,18 @@ CLASES = {   # código: (cobertura, criterio, color)
     1: ("Pastos limpios / herbazal", "dosel < 10 %", "#f3e39c"),
     2: ("Pastos con arbolado disperso", "dosel 10–30 %", "#f0a54f"),
     3: ("Pastos arbolados", "dosel 30–50 %", "#c3de7a"),
-    4: ("Vegetación secundaria o bosque abierto", "dosel 50–70 %", "#5aae61"),
-    5: ("Bosque denso o de galería", "dosel ≥ 70 %", "#1b6b35"),
+    4: ("Bosque abierto o vegetación secundaria", "dosel 50–70 %, mancha ≥ 1 ha", "#5aae61"),
+    5: ("Bosque denso", "dosel ≥ 70 %, mancha ≥ 1 ha", "#1b6b35"),
+    9: ("Bosque de galería y ripario", "dosel ≥ 50 %, mancha ≥ 1 ha junto a un drenaje", "#00695c"),
     6: ("Cultivos", "ESA WorldCover, dosel < 30 %", "#e5a1d0"),
     7: ("Zonas urbanizadas", "ESA WorldCover", "#d7301f"),
     8: ("Agua y áreas húmedas", "ESA WorldCover", "#2c7fb8"),
 }
+ORDEN = [1, 2, 3, 4, 5, 9, 6, 7, 8]
 _ESA = {40: 6, 50: 7, 80: 8, 90: 8}
-FUENTE = ("Fracción de copa: Sentinel-2 (ESA Copernicus), mediana de época seca ene–mar 2024–2026, 10 m, nubes con "
-          "Cloud Score+ · Agua, urbano y cultivos: ESA WorldCover 2021")
+FUENTE = ("Fracción de copa: Sentinel-2 (ESA Copernicus), NDVI percentil 25 de época seca ene–mar 2024–2026, 10 m, nubes con "
+          "Cloud Score+ · Agua, urbano y cultivos: ESA WorldCover 2021 · Drenajes: MERIT Hydro (Yamazaki et al., 2019) "
+          "o IGAC")
 
 
 # ── Earth Engine ─────────────────────────────────────────────────────────────
@@ -73,8 +83,8 @@ def _pixeles(ee, img, bounds, paso, lado=1500, hilos=4):
 
 def capas_gee(geom, escala=ESCALA_M):
     """
-    Por celda de `escala` m sobre la caja de `geom` (con margen): NDVI de época seca ×250, color natural (r, g, b) y
-    la clase ESA usada (agua, urbano, cultivos). Devuelve (dict de arreglos, transformación afín).
+    Por celda de `escala` m sobre la caja de `geom` (con margen): NDVI de época seca ×250, color natural (r, g, b),
+    la clase ESA usada (agua, urbano, cultivos) y el área de drenaje de MERIT Hydro (km² ×10). Devuelve (dict de arreglos, transformación afín).
     """
     from rasterio.transform import from_origin
     from core import aee
@@ -84,18 +94,20 @@ def capas_gee(geom, escala=ESCALA_M):
     m = MARGEN_CELDAS * paso
     caja = ee.Geometry.Rectangle([x0 - m, y0 - m, x1 + m, y1 + m])
     desde, hasta, mes0, mes1 = EPOCA_SECA
-    s2 = (ee.ImageCollection(S2).filterBounds(caja).filterDate(desde, hasta)
-          .filter(ee.Filter.calendarRange(mes0, mes1, "month"))
-          .linkCollection(ee.ImageCollection(CLOUD_SCORE), ["cs_cdf"])
-          .map(lambda im: im.updateMask(im.select("cs_cdf").gte(0.6)))
-          .select(["B2", "B3", "B4", "B8"]).median())
-    ndvi = s2.normalizedDifference(["B8", "B4"]).max(0).multiply(250).round().unmask(0).toUint8().rename("ndvi")
+    col = (ee.ImageCollection(S2).filterBounds(caja).filterDate(desde, hasta)
+           .filter(ee.Filter.calendarRange(mes0, mes1, "month"))
+           .linkCollection(ee.ImageCollection(CLOUD_SCORE), ["cs_cdf"])
+           .map(lambda im: im.updateMask(im.select("cs_cdf").gte(0.6))))
+    s2 = col.select(["B2", "B3", "B4", "B8"]).median()
+    ndvi = (col.map(lambda im: im.normalizedDifference(["B8", "B4"]).rename("ndvi"))
+            .reduce(ee.Reducer.percentile([25])).max(0).multiply(250).round().unmask(0).toUint8().rename("ndvi"))
+    upa = ee.Image(MERIT).select("upa").multiply(10).round().min(65535).unmask(0).toUint16().rename("upa")
     rgb = (s2.select(["B4", "B3", "B2"], ["r", "g", "b"]).divide(1800).pow(0.8).multiply(255).min(255).round()
            .unmask(0).toUint8())
     esa = (ee.ImageCollection(WORLDCOVER).first().select("Map")
            .remap(list(_ESA), list(_ESA.values()), 0).toUint8().rename("esa"))
-    arr = _pixeles(ee, ndvi.addBands(rgb).addBands(esa), (x0 - m, y0 - m, x1 + m, y1 + m), paso)
-    capas = {n: np.asarray(arr[n]) for n in ("ndvi", "r", "g", "b", "esa")}
+    arr = _pixeles(ee, ndvi.addBands(rgb).addBands(esa).addBands(upa), (x0 - m, y0 - m, x1 + m, y1 + m), paso)
+    capas = {n: np.asarray(arr[n]) for n in ("ndvi", "r", "g", "b", "esa", "upa")}
     return capas, from_origin(x0 - m, y1 + m, paso, paso)
 
 
@@ -128,9 +140,9 @@ def ampliar(a, f, lineal=True):
 
 
 def extremos_ndvi(capas, ndvi_pasto=None, ndvi_copa=None):
-    """NDVI de pasto sin árboles y de copa cerrada: percentiles 5 y 95 de la zona, dentro de límites razonables."""
+    """NDVI de pasto sin árboles y de copa cerrada: percentiles 5 y 99 de la zona, dentro de límites razonables."""
     v = capas["ndvi"][capas["ndvi"] > 0] / 250
-    p5, p95 = (np.percentile(v, [5, 95]) if v.size else (0.3, 0.85))
+    p5, p95 = (np.percentile(v, [5, 99]) if v.size else (0.3, 0.85))
     pasto = ndvi_pasto or float(np.clip(p5, *NDVI_LIMITES_PASTO))
     copa = ndvi_copa or float(np.clip(p95, *NDVI_LIMITES_COPA))
     if copa - pasto < 0.15:
@@ -143,7 +155,52 @@ def fraccion_copa(capas, ndvi_pasto, ndvi_copa):
     return np.clip((capas["ndvi"] / 250 - ndvi_pasto) / (ndvi_copa - ndvi_pasto), 0, 1).astype("float32")
 
 
-def clasificar(capas, transform, ventana_m=50, extremos=None, escala=ESCALA_M, umc_ha=UMC_HA):
+def drenajes_merit(capas, transform, upa_min_km2=UPA_MIN_KM2):
+    """Celdas de MERIT Hydro (90 m) con cuenca ≥ `upa_min_km2`, como polígonos (franja de ~90 m sobre el cauce)."""
+    from rasterio import features
+    from shapely.geometry import shape
+    from shapely.ops import unary_union
+    if "upa" not in capas:
+        return None
+    m = (capas["upa"] >= upa_min_km2 * 10).astype("uint8")
+    if not m.any():
+        return None
+    return unary_union([shape(g) for g, v in features.shapes(m, mask=m > 0, transform=transform)])
+
+
+def drenajes_de_lineas(gdf, buffer_m=DRENAJE_BUFFER_M):
+    """Drenajes del IGAC (líneas o polígonos) → franja de `buffer_m` a cada lado."""
+    from shapely.ops import unary_union
+    return unary_union(list(gdf.to_crs(4326).geometry)).buffer(buffer_m / 111_320)
+
+
+def _reglas_de_bosque(clase, t_fino, celda_m, drenajes=None):
+    """
+    Manchas de dosel ≥ 50 % (clases 4 y 5): menos de 1 ha pasan a pastos arbolados (3); las que tocan un drenaje
+    pasan a bosque de galería y ripario (9).
+    """
+    from rasterio import features
+    from shapely.geometry import shape
+    monte = (clase == 4) | (clase == 5)
+    if not monte.any():
+        return clase
+    minimo = max(1, math.ceil(BOSQUE_MIN_HA * 10_000 / celda_m ** 2))
+    tamiz = features.sieve(np.where(monte, 1, 2).astype("uint8"), size=minimo, connectivity=8)
+    clase[monte & (tamiz == 2)] = 3
+    monte = (clase == 4) | (clase == 5)
+    if drenajes is None or drenajes.is_empty or not monte.any():
+        return clase
+    manchas = [shape(g) for g, _ in features.shapes(monte.astype("uint8"), mask=monte, transform=t_fino,
+                                                     connectivity=8)]
+    junto = [g for g in manchas if g.intersects(drenajes)]
+    if junto:
+        cerca = features.rasterize(junto, out_shape=clase.shape, transform=t_fino, fill=0, default_value=1,
+                                   dtype="uint8").astype(bool)
+        clase[cerca & monte] = 9
+    return clase
+
+
+def clasificar(capas, transform, ventana_m=50, extremos=None, escala=ESCALA_M, umc_ha=UMC_HA, drenajes=None):
     """
     Clase de cobertura por celda. La densidad de dosel se interpola a celdas de 3–5 m antes de cortar las clases:
     así los límites siguen las curvas de densidad y no la escalera de los píxeles de 10 m.
@@ -163,7 +220,8 @@ def clasificar(capas, transform, ventana_m=50, extremos=None, escala=ESCALA_M, u
     clase[esa == 8] = 8
     minimo = max(1, math.ceil(umc_ha * 10_000 / (escala / f) ** 2))
     clase = features.sieve(clase, size=minimo, connectivity=4)
-    return clase, transform @ Affine.scale(1 / f)
+    fino = transform @ Affine.scale(1 / f)
+    return _reglas_de_bosque(clase, fino, escala / f, drenajes), fino
 
 
 def _chaikin(coords, n=2):
@@ -217,22 +275,27 @@ def tabla(gdf):
         return pd.DataFrame(columns=["Cobertura", "Criterio", "Área (ha)", "%"])
     t = gdf.groupby("codigo")["ha"].sum()
     tot = t.sum()
-    filas = [[CLASES[c][0], CLASES[c][1], round(v, 2), round(v / tot * 100, 1)] for c, v in t.sort_index().items()]
+    filas = [[CLASES[c][0], CLASES[c][1], round(t[c], 2), round(t[c] / tot * 100, 1)] for c in ORDEN if c in t]
     filas.append(["Total", "", round(tot, 2), 100.0])
     return pd.DataFrame(filas, columns=["Cobertura", "Criterio", "Área (ha)", "%"])
 
 
-def analizar(geom, ventana_m=50, ndvi_pasto=None, ndvi_copa=None, capas=None):
+def analizar(geom, ventana_m=50, ndvi_pasto=None, ndvi_copa=None, capas=None, drenajes=None,
+             upa_min_km2=UPA_MIN_KM2):
     """
     Todo el análisis sobre un polígono: clases, polígonos y tabla (`capas` = capas_gee ya descargadas). Los
-    extremos de NDVI salen de la zona salvo que se fijen a mano.
+    extremos de NDVI salen de la zona salvo que se fijen a mano. `drenajes`: franja de drenajes del IGAC; si no se
+    da, se usa MERIT Hydro.
     """
     capas, transform = capas or capas_gee(geom)
     extremos = extremos_ndvi(capas, ndvi_pasto, ndvi_copa)
-    clase, fino = clasificar(capas, transform, ventana_m, extremos)
+    fuente = "IGAC (capa subida)" if drenajes is not None else f"MERIT Hydro (cuenca ≥ {upa_min_km2:g} km²)"
+    if drenajes is None:
+        drenajes = drenajes_merit(capas, transform, upa_min_km2)
+    clase, fino = clasificar(capas, transform, ventana_m, extremos, drenajes=drenajes)
     gdf = poligonizar(clase, fino, recorte=geom)
     return {"poligonos": gdf, "tabla": tabla(gdf), "geom": geom, "ventana_m": ventana_m, "extremos": extremos,
-            "capas": capas, "transform": transform}
+            "capas": capas, "transform": transform, "drenajes": drenajes, "fuente_drenajes": fuente}
 
 
 # ── Comparación con una clasificación de referencia (p. ej. fotointerpretación a 0,5 m) ──
@@ -270,7 +333,7 @@ def preparar_referencia(gdf):
 
 def comparar(resultado, referencia):
     """Concordancia por área entre el resultado y la referencia (solo clases 1–5, donde ambos tienen dato)."""
-    pol = resultado["poligonos"]
+    pol = resultado["poligonos"].assign(codigo=lambda d: d["codigo"].replace(9, 5))
     pol = pol[pol["codigo"] <= 5]
     utm = referencia.estimate_utm_crs()
     cruce = gpd.overlay(referencia.to_crs(utm), pol[["codigo", "geometry"]].to_crs(utm), how="intersection",
@@ -301,7 +364,14 @@ def mapa(resultado, titulo="Coberturas por densidad de dosel"):
     for c, d in gdf.groupby("codigo"):
         d.plot(ax=ax, color=CLASES[c][2], alpha=0.6, edgecolor=CLASES[c][2], linewidth=0.6, zorder=3)
     gpd.GeoSeries([geom], crs=4326).boundary.plot(ax=ax, color="white", linewidth=1.4, zorder=4)
+    dren = resultado.get("drenajes")
     x0, y0, x1, y1 = geom.bounds
+    if dren is not None and not dren.is_empty:
+        from shapely.geometry import box as _caja
+        d = dren.intersection(_caja(x0, y0, x1, y1).buffer(max(x1 - x0, y1 - y0) * 0.05))
+        if not d.is_empty:
+            gpd.GeoSeries([d], crs=4326).plot(ax=ax, facecolor="#4fc3f7", alpha=0.25, edgecolor="#0277bd",
+                                               linewidth=0.8, linestyle="--", zorder=4)
     m = max(x1 - x0, y1 - y0) * 0.05
     ax.set_xlim(x0 - m, x1 + m)
     ax.set_ylim(y0 - m, y1 + m)
@@ -311,8 +381,12 @@ def mapa(resultado, titulo="Coberturas por densidad de dosel"):
         cx.add_basemap(ax, crs="EPSG:4326", source=cx.providers.Esri.WorldImagery, attribution_size=5, zorder=0)
     except Exception:
         ax.grid(alpha=0.25)
-    presentes = sorted(gdf["codigo"].unique()) if not gdf.empty else []
-    ax.legend(handles=[Patch(color=CLASES[c][2], label=f"{CLASES[c][0]} ({CLASES[c][1]})") for c in presentes],
+    presentes = [c for c in ORDEN if c in set(gdf["codigo"])] if not gdf.empty else []
+    h = [Patch(color=CLASES[c][2], label=f"{CLASES[c][0]} ({CLASES[c][1]})") for c in presentes]
+    if dren is not None and not dren.is_empty:
+        h.append(Patch(facecolor="#4fc3f7", alpha=0.5, edgecolor="#0277bd", linestyle="--",
+                       label=f"Drenajes: {resultado.get('fuente_drenajes', '')}"))
+    ax.legend(handles=h,
               loc="upper left", bbox_to_anchor=(1.01, 1), fontsize=7, frameon=False)
     p, c = resultado["extremos"]
     ax.set_title(f"{titulo}\nNDVI pasto {p:.2f} y copa {c:.2f} · ventana de {resultado['ventana_m']} m · "
@@ -370,8 +444,17 @@ def kmz(resultado, nombre="Coberturas por densidad de dosel"):
                for c, (_, _, col) in CLASES.items()]
     estilos.append('<Style id="area"><LineStyle><color>ffffffff</color><width>2.5</width></LineStyle>'
                    '<PolyStyle><fill>0</fill></PolyStyle></Style>')
+    estilos.append('<Style id="dren"><LineStyle><color>ffbd7702</color><width>1.5</width></LineStyle>'
+                   '<PolyStyle><color>40f7c34f</color></PolyStyle></Style>')
     carpetas = [_carpeta("Área analizada", [_pm("Área analizada", resultado["geom"], "area")])]
-    for c, d in gdf.groupby("codigo"):
+    dren = resultado.get("drenajes")
+    if dren is not None and not dren.is_empty:
+        d = dren.intersection(resultado["geom"].buffer(0.01))
+        if not d.is_empty:
+            carpetas.append(_carpeta(f"Drenajes: {resultado.get('fuente_drenajes', '')}",
+                                     [_pm("Drenajes", d, "dren", escape(resultado.get("fuente_drenajes", "")))]))
+    for c in [c for c in ORDEN if c in set(gdf["codigo"])]:
+        d = gdf[gdf["codigo"] == c]
         nom, crit, _ = CLASES[c]
         carpetas.append(_carpeta(f"{nom} · {crit} ({d['ha'].sum():.2f} ha)".replace(".", ","), [
             _pm(nom, g, f"d{c}", f"{escape(nom)}<br>{escape(crit)}<br>Área: {ha:.2f} ha".replace(".", ",")
