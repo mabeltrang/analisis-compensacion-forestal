@@ -567,6 +567,52 @@ def test_comparar_epocas_elige_la_que_ve_los_arboles_de_potrero():
     assert tabla.iloc[0]["Correlación NDVI–copa en potreros"] > 0.9
 
 
+def test_revision_manual_desde_google_earth():
+    """Polígonos dibujados en Google Earth (clase en el nombre o en la carpeta) mandan sobre la clasificación."""
+    import io
+    import zipfile
+    import numpy as np
+    from rasterio.transform import from_origin
+    from shapely.geometry import box
+    from core import dosel, dosel_ui
+    n = 100
+    ndvi = np.full((n, n), round(0.35 * 250), "uint8")                    # todo pasto limpio
+    z = np.zeros((n, n), "uint8"); paso = 10 / 111_320
+    capas = ({"ndvi": ndvi, "r": z, "g": z, "b": z, "esa": z, "upa": z.astype("uint16")},
+             from_origin(-75.4, 9.1, paso, paso))
+    geom = box(-75.4 + 20 * paso, 9.1 - 80 * paso, -75.4 + 80 * paso, 9.1 - 20 * paso)    # 36 ha
+    res = dosel.analizar(geom, 50, 0.35, 0.80, capas=capas)
+    assert set(res["poligonos"]["codigo"]) == {1}
+
+    def anillo(x0, y0, x1, y1):
+        return " ".join(f"{x},{y},0" for x, y in [(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)])
+    pm = "<Placemark><name>{}</name><Polygon><outerBoundaryIs><LinearRing><coordinates>{}</coordinates>" \
+         "</LinearRing></outerBoundaryIs></Polygon></Placemark>"
+    x0, y0 = -75.4 + 20 * paso, 9.1 - 80 * paso
+    kml = ('<?xml version="1.0" encoding="UTF-8"?><kml xmlns="http://www.opengis.net/kml/2.2"><Document>'
+           "<Folder><name>Correcciones</name>"
+           + pm.format("pastos arbolados", anillo(x0, y0, x0 + 30 * paso, y0 + 30 * paso))          # 9 ha → 2.3.2
+           + pm.format("Polígono sin título", anillo(x0 + 40 * paso, y0, x0 + 50 * paso, y0 + 10 * paso))
+           + "</Folder><Folder><name>3.1.2 Bosque abierto · dosel 50–70 %</name>"
+           + pm.format("Polígono sin título", anillo(x0 + 20 * paso, y0 + 20 * paso, x0 + 40 * paso, y0 + 40 * paso))
+           + "</Folder></Document></kml>")
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("doc.kml", kml)
+    corr, sin_clase = dosel.preparar_revision(dosel_ui.leer_poligonos(buf.getvalue(), "correcciones.kmz"))
+    assert sin_clase == 1 and sorted(corr["codigo"]) == [3, 4]
+    rev = dosel.aplicar_revision(res, corr)
+    t = rev["tabla"].set_index("Cobertura")["Área (ha)"]
+    assert t["Total"] == pytest.approx(res["tabla"].set_index("Cobertura")["Área (ha)"]["Total"], abs=0.3)
+    assert t["3.1.2 Bosque abierto"] == pytest.approx(4, abs=0.3)                 # el último dibujo manda
+    assert t["2.3.2 Pastos arbolados"] == pytest.approx(9 - 1, abs=0.3)
+    assert rev["revision"]["ha"] == pytest.approx(12, abs=0.4) and rev["revision"]["n"] == 2
+    assert set(rev["revision"]["cambios"]["Clase automática"]) == {"2.3.1 Pastos limpios"}
+    assert "Corregido en la revisión manual" in zipfile.ZipFile(io.BytesIO(dosel.kmz(rev))).read(
+        "doc.kml").decode("utf-8")
+    dosel.mapa(rev)
+
+
 def test_reglas_de_bosque_area_minima_y_galeria():
     import numpy as np
     from rasterio.transform import from_origin

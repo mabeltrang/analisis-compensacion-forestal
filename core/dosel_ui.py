@@ -34,7 +34,7 @@ def leer_poligonos(datos, nombre, tipos=("Polygon", "MultiPolygon")):
         elif ext == "zip":
             ruta = f"zip://{ruta}"
         capas = [c[0] for c in pyogrio.list_layers(ruta)]
-        partes = [gpd.read_file(ruta, layer=c) for c in capas]
+        partes = [gpd.read_file(ruta, layer=c).assign(_capa=c) for c in capas]
     gdf = pd.concat([p for p in partes if not p.empty], ignore_index=True) if partes else gpd.GeoDataFrame()
     gdf = gpd.GeoDataFrame(gdf, geometry="geometry", crs=partes[0].crs if partes else 4326)
     gdf = gdf[gdf.geometry.notna() & gdf.geometry.geom_type.isin(list(tipos))]
@@ -249,12 +249,51 @@ def render():
                 st.dataframe(cal["detalle"], hide_index=True, width="stretch")
         except Exception as e:
             st.error(f"No se pudo calibrar: {e}")
+    st.markdown("#### Revisión manual")
+    st.caption("1. Descarga el KMZ del resultado y ábrelo en Google Earth. 2. Sobre cada zona que veas distinta, "
+               "dibuja un polígono (Agregar → Polígono) y ponle de nombre la clase, por ejemplo «2.3.2» o «pastos "
+               "arbolados». También puedes editar los polígonos del KMZ o dibujar dentro de la carpeta de una clase. "
+               "3. Guarda la carpeta como KMZ (clic derecho → Guardar lugar como) y súbela aquí. Lo que dibujes manda "
+               "sobre la clasificación automática; si dos dibujos se cruzan, manda el último.")
+    rev = st.file_uploader("Correcciones (KMZ, KML, shapefile en ZIP o GeoJSON)",
+                           type=["kmz", "kml", "zip", "geojson", "json"], key="dosel_revision")
+    if rev is not None:
+        try:
+            corr, sin_clase = dosel.preparar_revision(leer_poligonos(rev.getvalue(), rev.name))
+            if sin_clase:
+                st.warning(f"{sin_clase} polígono(s) no dicen la clase en el nombre ni en la carpeta y no se usaron. "
+                           "Nómbralos con el código CLC (por ejemplo «2.3.2») o con el nombre de la cobertura.")
+            res = dosel.aplicar_revision(res, corr)
+            r = res.get("revision")
+            if not r:
+                st.info("Las correcciones no caen dentro del área analizada.")
+            else:
+                m1, m2, m3 = st.columns(3)
+                m1.metric("Polígonos de corrección", r["n"])
+                m2.metric("Área que cambió de clase", f"{r['ha']:,.2f} ha".replace(",", "@").replace(".", ",")
+                          .replace("@", "."))
+                m3.metric("Del área analizada", f"{r['pct']:.1f} %".replace(".", ","))
+                if len(r["cambios"]):
+                    st.dataframe(r["cambios"], hide_index=True, width="stretch")
+                st.caption("El mapa, la tabla, el KMZ y el Excel de arriba ya incluyen las correcciones; en el mapa, "
+                           "la línea rosada punteada marca lo revisado.")
+        except Exception as e:
+            st.error(f"No se pudieron leer las correcciones: {e}")
     comp = None
     if guardado["ref"] is not None:
         comp = dict(dosel.comparar(res, guardado["ref"]), columna=guardado["columna"])
 
     with resultado_ui:
         _mostrar_resultado(res, comp, nombre)
+
+
+def _texto_revision(res):
+    r = res.get("revision")
+    if not r:
+        return ""
+    return (f"   **Revisión manual:** el intérprete revisó la clasificación sobre imagen de alta resolución (Esri World "
+            f"Imagery en Google Earth) y corrigió {r['ha']:.2f} ha ({r['pct']:.1f} % del área), en {r['n']} "
+            "polígonos; los cambios de clase están en la hoja «Revisión manual» del Excel.\n".replace(".", ",", 2))
 
 
 def _texto_epocas(res):
@@ -336,6 +375,14 @@ def _mostrar_resultado(res, comp, nombre):
             cal["detalle"].to_excel(w, sheet_name="Calibración", index=False, startrow=fila)
         if res.get("epocas") is not None and not res["epocas"]["tabla"].empty:
             res["epocas"]["tabla"].to_excel(w, sheet_name="Épocas de imagen", index=False)
+        if res.get("revision"):
+            r = res["revision"]
+            pd.DataFrame({"Dato": ["Polígonos de corrección", "Área que cambió de clase (ha)",
+                                   "% del área analizada"],
+                          "Valor": [r["n"], round(r["ha"], 2), round(r["pct"], 1)]}).to_excel(
+                w, sheet_name="Revisión manual", index=False)
+            if len(r["cambios"]):
+                r["cambios"].to_excel(w, sheet_name="Revisión manual", index=False, startrow=6)
     d2.download_button("📊 Tabla (Excel)", xl.getvalue(), f"Coberturas_dosel_{nombre}.xlsx")
     u = res.get("umbral", dosel.UMBRAL_ARBOLADO)
     nota_umbral = ("" if u == dosel.UMBRAL_ARBOLADO else
@@ -355,7 +402,7 @@ def _mostrar_resultado(res, comp, nombre):
    cultivos vienen de ESA WorldCover 2021.{nota_umbral}
 4. **Unidad mínima:** {dosel.UMC_HA:g} ha (mapa 1:10.000), con bordes suavizados.
 {_texto_calibracion(res)}
-5. **Bosque:** una mancha con dosel ≥ 50 % es bosque solo si mide {dosel.BOSQUE_MIN_HA:g} ha o más (definición de
+{_texto_revision(res)}5. **Bosque:** una mancha con dosel ≥ 50 % es bosque solo si mide {dosel.BOSQUE_MIN_HA:g} ha o más (definición de
    bosque natural del IDEAM: área mínima 1 ha, dosel ≥ 30 % y altura ≥ 5 m); si es más pequeña, queda en pastos
    arbolados. Si toca un drenaje, es **3.1.4 Bosque de galería y ripario**. Drenajes: {res['fuente_drenajes']}.
 

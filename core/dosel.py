@@ -669,6 +669,80 @@ def ndvi_puntos_gee(puntos, epocas=tuple(EPOCAS)):
     return x
 
 
+# ── Revisión manual: polígonos corregidos por el intérprete en Google Earth ──
+_CLAVES_CLASE = [(9, ("3.1.4", "galer", "ripari")), (5, ("3.1.1", "denso")), (4, ("3.1.2", "abierto")),
+                 (3, ("2.3.2", "arbolad")), (1, ("2.3.1", "limpio")), (6, ("2.1", "2.2", "cultivo")),
+                 (7, ("1.1", "urban")), (8, ("4.1", "5.1", "agua", "húmed", "humed"))]
+
+
+def clase_de_nombre(*textos):
+    """Clase de cobertura a partir del nombre del polígono o de su carpeta («2.3.2», «pastos arbolados»…)."""
+    for t in textos:
+        t = str(t or "").lower()
+        for c, claves in _CLAVES_CLASE:
+            if any(k in t for k in claves):
+                return c
+    return None
+
+
+def preparar_revision(gdf):
+    """
+    Correcciones leídas de un KMZ: la clase sale del nombre del polígono y, si no la dice, de la carpeta («_capa»).
+    Devuelve (GeoDataFrame con «codigo» en el orden del archivo, número de polígonos sin clase reconocida).
+    """
+    nombres = gdf["Name"] if "Name" in gdf else pd.Series([None] * len(gdf), index=gdf.index)
+    capas = gdf["_capa"] if "_capa" in gdf else pd.Series([None] * len(gdf), index=gdf.index)
+    codigo = [clase_de_nombre(n, c) for n, c in zip(nombres, capas)]
+    out = gpd.GeoDataFrame({"codigo": codigo}, geometry=gdf.geometry.values, crs=gdf.crs or 4326).to_crs(4326)
+    return out[out["codigo"].notna()].astype({"codigo": int}).reset_index(drop=True), int(out["codigo"].isna().sum())
+
+
+def aplicar_revision(resultado, correcciones):
+    """
+    Las correcciones mandan sobre la clasificación automática dentro de su huella (si se cruzan, manda la última del
+    archivo). Devuelve un resultado nuevo con «Origen» por polígono y «revision»: cambios de clase en ha.
+    """
+    geom = resultado["geom"]
+    piezas, ocupado = [], None
+    for g, c in zip(reversed(list(correcciones.geometry)), reversed(list(correcciones["codigo"]))):
+        g = g.buffer(0).intersection(geom)
+        if ocupado is not None:
+            g = g.difference(ocupado)
+        if g.is_empty:
+            continue
+        ocupado = g if ocupado is None else ocupado.union(g)
+        piezas.append((g, c))
+    res = dict(resultado)
+    if not piezas:
+        res["revision"] = None
+        return res
+    auto = resultado["poligonos"][["codigo", "geometry"]]
+    nuevas = gpd.GeoDataFrame({"codigo": [c for _, c in piezas]}, geometry=[g for g, _ in piezas], crs=4326)
+    utm = auto.estimate_utm_crs() if not auto.empty else nuevas.estimate_utm_crs()
+    cruce = gpd.overlay(auto.to_crs(utm), nuevas.to_crs(utm), how="intersection", keep_geom_type=True)
+    cruce["ha"] = cruce.area / 10_000
+    cambios = cruce[cruce["codigo_1"] != cruce["codigo_2"]].groupby(["codigo_1", "codigo_2"])["ha"].sum()
+    cambios = pd.DataFrame([{"Clase automática": CLASES[a][0], "Clase tras la revisión": CLASES[b][0],
+                             "Área (ha)": round(ha, 2)} for (a, b), ha in cambios.items() if ha >= 0.01])
+    resto = auto.assign(geometry=auto.geometry.difference(ocupado))
+    todo = pd.concat([resto.assign(Origen="Automático"), nuevas.assign(Origen="Revisión manual")],
+                     ignore_index=True)
+    todo = gpd.GeoDataFrame(todo, geometry="geometry", crs=4326).explode(index_parts=False)
+    todo = todo[~todo.geometry.is_empty & (todo.geometry.geom_type == "Polygon")].copy()
+    todo["ha"] = todo.to_crs(utm).area / 10_000
+    todo = todo[todo["ha"] >= 0.01]
+    u = resultado.get("umbral", UMBRAL_ARBOLADO)
+    todo["Cobertura"] = todo["codigo"].map(lambda c: CLASES[c][0])
+    todo["Criterio"] = todo["codigo"].map(lambda c: criterio(c, u))
+    todo = todo.reset_index(drop=True)
+    total = gpd.GeoSeries([geom], crs=4326).to_crs(utm).area.iloc[0] / 10_000
+    ha_cambio = float(cambios["Área (ha)"].sum()) if len(cambios) else 0.0
+    res.update(poligonos=todo, tabla=tabla(todo),
+               revision={"cambios": cambios, "ha": ha_cambio, "pct": ha_cambio / total * 100 if total else 0.0,
+                         "n": len(piezas), "huella": ocupado})
+    return res
+
+
 def comparar_epocas(puntos, x_por_epoca):
     """
     Qué tan bien explica el NDVI de cada época la copa anotada en los puntos. Se ajusta la calibración con cada época
@@ -757,6 +831,12 @@ def mapa(resultado, titulo="Coberturas por densidad de dosel"):
     presentes = [c for c in ORDEN if c in set(gdf["codigo"])] if not gdf.empty else []
     u = resultado.get("umbral", UMBRAL_ARBOLADO)
     h = [Patch(color=CLASES[c][2], label=f"{CLASES[c][0]} ({criterio(c, u)})") for c in presentes]
+    rev = resultado.get("revision")
+    if rev:
+        gpd.GeoSeries([rev["huella"]], crs=4326).boundary.plot(ax=ax, color="#d81b60", linewidth=1.1,
+                                                               linestyle="--", zorder=5)
+        h.append(Patch(facecolor="none", edgecolor="#d81b60", linestyle="--",
+                       label=f"Revisión manual ({_coma(rev['ha'])} ha cambiadas)"))
     if dren is not None and not dren.is_empty:
         h.append(Patch(facecolor="#4fc3f7", alpha=0.5, edgecolor="#0277bd", linestyle="--",
                        label=f"Drenajes: {resultado.get('fuente_drenajes', '')}"))
@@ -860,7 +940,10 @@ def kmz(resultado, nombre="Coberturas por densidad de dosel"):
         crit = criterio(c, resultado.get("umbral", UMBRAL_ARBOLADO))
         carpetas.append(_carpeta(f"{nom} · {crit} ({_coma(d['ha'].sum())} ha)", [
             _pm(nom, g, f"d{c}", f"{escape(nom)}<br>{escape(crit)}<br>Área: {_coma(ha)} ha"
-                + f"<br><small>{escape(fuente(resultado.get('epoca', EPOCA)))}</small>") for g, ha in zip(d.geometry, d["ha"])], abierta=True))
+                + ("<br><b>Corregido en la revisión manual</b>" if o == "Revisión manual" else "")
+                + f"<br><small>{escape(fuente(resultado.get('epoca', EPOCA)))}</small>")
+            for g, ha, o in zip(d.geometry, d["ha"], d["Origen"] if "Origen" in d else [""] * len(d))],
+            abierta=True))
     doc = ('<?xml version="1.0" encoding="UTF-8"?><kml xmlns="http://www.opengis.net/kml/2.2"><Document>'
            f"<name>{escape(nombre)}</name>" + "".join(estilos) + "".join(carpetas) + "</Document></kml>")
     buf = io.BytesIO()
