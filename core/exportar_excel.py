@@ -389,6 +389,13 @@ def build_excel(datos):
         hd.nota("Fuente: Hansen et al. (2013), Global Forest Change v1.13, dentro del AEE de cada rango. Cuenta como "
                 "bosque los píxeles de 30 m con dosel > 30 % en 2000, incluidos árboles de potreros: se usa para la "
                 "tendencia, no para comparar su área con la del IDEAM.", alto=28)
+    if aee.get("coberturas10m"):
+        hc10 = Hoja(wb, "Coberturas 10 m", "Coberturas a detalle del AEE (complementario)", sub, [44, 30, 30, 60])
+        for titulo, df in aee["coberturas10m"]:
+            hc10.tabla_df(titulo, df)
+            hc10.espacio()
+        hc10.nota("Fuente: ESA WorldCover 2021 v200 (Zanaga et al., 2022), 10 m, homologado a CORINE Land Cover "
+                  "Colombia nivel 2. La cobertura oficial es la del IDEAM 1:100.000; esta capa la complementa.", alto=28)
     if aee.get("fauna"):
         hfa = Hoja(wb, "Fauna AEE", "Caracterización de fauna asociada al AEE", sub, [16, 30, 22, 18, 16, 60])
         for titulo, df in aee["fauna"]:
@@ -464,7 +471,7 @@ def build_excel(datos):
     # ── Alertas recientes (MapBiomas Alerta) ─────────────────────────────────
     _hojas_alertas(wb, sub, datos.get("alertas"))
 
-    orden = ["Resumen", "Coberturas y FCAFU", "ATC por rango", "Fauna AEE", "Especies compensación",
+    orden = ["Resumen", "Coberturas y FCAFU", "ATC por rango", "Coberturas 10 m", "Fauna AEE", "Especies compensación",
              "Medidas por rango", "Adicionalidad", "Alertas recientes", "Iniciativas", "Especies y amenaza"]
     wb._sheets.sort(key=lambda w: orden.index(w.title) if w.title in orden else len(orden))
 

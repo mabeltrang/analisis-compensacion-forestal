@@ -9,6 +9,7 @@ geopandas>=1.0
 shapely>=2.0
 pyogrio>=0.9
 pyproj>=3.6
+rasterio>=1.4          # polígonos de coberturas a 10 m (trae GDAL en la rueda)
 lxml>=5.0
 
 # Earth Engine

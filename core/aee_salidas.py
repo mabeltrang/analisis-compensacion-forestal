@@ -231,11 +231,12 @@ def mapa_10m(res, rango, fondo=True, info=None):
     ax.imshow(plt.imread(io.BytesIO(png)), extent=(x0, x1, y0, y1), zorder=3, interpolation="nearest")
     clases = res.get("detalle_10m", {}).get(rango, {}).get("AEE")
     presentes = set(clases["Clase (10 m)"]) if clases is not None else None
-    h = [Patch(color=c, label=n) for n, c in aee.CLASES_10M.values() if presentes is None or n in presentes]
+    h = [Patch(color=c, label=aee.CLC_10M[k][0]) for k, (n, c) in aee.CLASES_10M.items()
+         if presentes is None or n in presentes]
     h += _referencias(ax, res, rango)
     h.append(_proyecto(ax, res))
     _leyenda(ax, h)
-    _decorar(ax, z["geom_unidad"].bounds, f"AEE {rango}: cobertura a 10 m",
+    _decorar(ax, z["geom_unidad"].bounds, f"AEE {rango}: coberturas a detalle (10 m, homologadas a CLC)",
              f"{nombre_area(res, rango)} · ESA WorldCover 2021", fondo, FUENTES["10m"])
     return _guardar(fig)
 
@@ -362,13 +363,19 @@ def mapa_proyecto(res, fondo=True, info=None):
 
 
 def todos_los_mapas(res, F=None, objetivos=(), fondo=True, info=None):
-    """Solo las figuras que van en el PCCB: proyecto, AEE por rango, fauna, concordancia y Hansen del rango 1."""
+    """
+    Solo las figuras que van en el PCCB: proyecto, AEE por rango (IDEAM y a 10 m), fauna, y concordancia y
+    Hansen del rango 1.
+    """
     mapas = {}
     if info:
         mapas["proyecto"] = mapa_proyecto(res, fondo, info)
     rangos = list(res["zonas"])
     for r in rangos:
         mapas[f"coberturas {r}"] = mapa_zona(res, r, objetivos, fondo, info)
+        m10 = mapa_10m(res, r, fondo, info)
+        if m10:
+            mapas[f"10m {r}"] = m10
     if F:
         mapas["fauna"] = mapa_fauna(res, F, fondo, info)
     r1 = rangos[0]
@@ -412,6 +419,17 @@ def mapa_interactivo(res, objetivos=(), F=None):
             folium.GeoJson(obj[["COBERTURA", "geometry"]].to_json(),
                            style_function=lambda _: {"color": ROJO, "weight": 1.2, "fillOpacity": 0}).add_to(capa)
         capa.add_to(m)
+        pol = res.get("poligonos_10m", {}).get(r)
+        if pol is not None and not pol.empty:
+            capas = []
+            for k, d in pol.groupby("codigo"):
+                nombre = aee.COBERTURAS_CLC_10M[k][0]
+                capas.append(_carpeta(f"{nombre} ({_fmt(d['ha'].sum(), 0)} ha)", [
+                    _pm(nombre, g, f"c10_{k}", f"{escape(nombre)}<br>Área: {_fmt(ha, 2)} ha<br>"
+                                               "ESA WorldCover 2021 (10 m) homologado a CLC nivel 2")
+                    for g, ha in zip(d.geometry, d["ha"])]))
+            cont.append(_carpeta(f"Coberturas a detalle 10 m (CLC nivel 2, unidad mínima "
+                                 f"{_fmt(aee.UMC_10M_HA, 2)} ha)", capas, abierta=True))
         if r in res.get("miniaturas", {}):
             png, (x0, y0, x1, y1) = res["miniaturas"][r]
             folium.raster_layers.ImageOverlay(
@@ -491,7 +509,8 @@ def _punto(p, estilo, extra=""):
 def kmz(res, objetivos=(), F=None):
     """
     Un KMZ con todo: proyecto, unidades (municipio = área de influencia, SZH, ZH),
-    cada rango con su AEE, coberturas, cobertura objetivo e imagen a 10 m, y los
+    cada rango con su AEE, coberturas, cobertura objetivo, polígonos de coberturas a detalle (10 m, CLC nivel 2)
+    del primer rango e imagen a 10 m, y los
     registros de GBIF por grupo (los de especies de interés aparte).
     """
     estilos = [
@@ -514,6 +533,9 @@ def kmz(res, objetivos=(), F=None):
         id_tipo[tipo] = f"t{i}"
         estilos.append(f'<Style id="t{i}"><LineStyle><color>{_kml_color(color, 255)}</color><width>0.5</width>'
                        f'</LineStyle><PolyStyle><color>{_kml_color(color, 170)}</color></PolyStyle></Style>')
+    for k, (_, color) in aee.COBERTURAS_CLC_10M.items():
+        estilos.append(f'<Style id="c10_{k}"><LineStyle><color>{_kml_color(color, 255)}</color><width>0.6</width>'
+                       f'</LineStyle><PolyStyle><color>{_kml_color(color, 140)}</color></PolyStyle></Style>')
     id_grupo = {}
     for i, (g, c) in enumerate(COLORES_GRUPO.items()):
         id_grupo[g] = f"g{i}"
@@ -545,6 +567,17 @@ def kmz(res, objetivos=(), F=None):
         if not obj.empty:
             cont.append(_carpeta(f"AEE en {' y '.join(objetivos)}", [
                 _pm(c.COBERTURA, c.geometry, "objetivo", f"{_fmt(c.ha, 2)} ha") for c in obj.itertuples(index=False)]))
+        pol = res.get("poligonos_10m", {}).get(r)
+        if pol is not None and not pol.empty:
+            capas = []
+            for k, d in pol.groupby("codigo"):
+                nombre = aee.COBERTURAS_CLC_10M[k][0]
+                capas.append(_carpeta(f"{nombre} ({_fmt(d['ha'].sum(), 0)} ha)", [
+                    _pm(nombre, g, f"c10_{k}", f"{escape(nombre)}<br>Área: {_fmt(ha, 2)} ha<br>"
+                                               "ESA WorldCover 2021 (10 m) homologado a CLC nivel 2")
+                    for g, ha in zip(d.geometry, d["ha"])]))
+            cont.append(_carpeta(f"Coberturas a detalle 10 m (CLC nivel 2, unidad mínima "
+                                 f"{_fmt(aee.UMC_10M_HA, 2)} ha)", capas, abierta=True))
         if r in res.get("miniaturas", {}):
             png, (x0, y0, x1, y1) = res["miniaturas"][r]
             archivo = f"imagenes/cobertura_10m_{r.replace(' ', '_')}.png"
@@ -680,7 +713,14 @@ def tablas_plan(res, objetivos, F=None):
     Tablas del AEE que van en el PCCB, con la numeración del plan, para el Excel del plan de compensación:
     {"fauna": [(título, df), ...], "medidas": (título, df) | None, "perdida": (título, df) | None}.
     """
-    out = {"fauna": [], "medidas": None, "perdida": None}
+    out = {"fauna": [], "medidas": None, "perdida": None, "coberturas10m": []}
+    t10, tc = tabla_coberturas_10m(res), tabla_control_10m(res, objetivos)
+    if not t10.empty:
+        out["coberturas10m"] = [
+            ("Coberturas a detalle del AEE (ESA WorldCover 10 m homologado a CLC nivel 2)", t10),
+            *([("Control frente al IDEAM 1:100.000", tc)] if not tc.empty else []),
+            ("Homologación ESA WorldCover → CORINE Land Cover Colombia", aee.tabla_homologacion_clc()),
+        ]
     if F:
         esp, col, nom = F["esp"], F["col_prob"], F["nombre_obj"].lower()
         te = tabla_esperada(F, 40)
@@ -900,6 +940,94 @@ def _perdida_rangos(res):
                         columns=["Periodo", *[f"Pérdida {r} (ha)" for r in cols]])
 
 
+_NOMBRE_A_CODIGO = {n: k for k, (n, _) in aee.CLASES_10M.items()}
+
+
+def _clc_de(nombre_esa):
+    """Clase ESA (nombre) → cobertura CLC nivel 2 agrupada (la misma de los polígonos del KMZ)."""
+    g = aee.GRUPO_CLC_10M.get(_NOMBRE_A_CODIGO.get(nombre_esa))
+    return aee.COBERTURAS_CLC_10M[g][0] if g else nombre_esa
+
+
+def tabla_coberturas_10m(res):
+    """Coberturas a detalle del AEE (ESA 10 m homologado a CLC nivel 2): «ha (%)» por rango."""
+    cols = {}
+    for r in res["zonas"]:
+        t = res.get("detalle_10m", {}).get(r, {}).get("AEE")
+        if t is None or t.empty:
+            continue
+        t = t.assign(clc=t["Clase (10 m)"].map(_clc_de))
+        cols[r] = t.groupby("clc")[["Área (ha)", "%"]].sum()
+    if not cols:
+        return pd.DataFrame()
+    orden = [n for n, _ in aee.COBERTURAS_CLC_10M.values()]
+    clases = sorted({c for t in cols.values() for c in t.index}, key=lambda c: orden.index(c) if c in orden else 99)
+    filas = [[c, *[f"{_fmt(t.loc[c, 'Área (ha)'], 0)} ha ({_fmt(t.loc[c, '%'])} %)" if c in t.index else "—"
+                   for t in cols.values()]] for c in clases]
+    filas.append(["Total", *[f"{_fmt(t['Área (ha)'].sum(), 0)} ha (100 %)" for t in cols.values()]])
+    return pd.DataFrame(filas, columns=["Cobertura CLC (nivel 2)", *cols])
+
+
+def tabla_control_10m(res, objetivos):
+    """Control frente al IDEAM: concordancia y composición a 10 m de la cobertura objetivo, por rango."""
+    nom = " y ".join(objetivos).lower() if objetivos else "la cobertura objetivo"
+    cols = {}
+    for r in res["zonas"]:
+        col = {}
+        _, resumen = res.get("cruce", {}).get(r, (None, pd.DataFrame()))
+        if resumen is not None and not resumen.empty and resumen["Área IDEAM (ha)"].sum():
+            col["Concordancia ESA 10 m con el IDEAM 1:100.000"] = (
+                f"{_fmt(resumen['Concuerda a 10 m (ha)'].sum() / resumen['Área IDEAM (ha)'].sum() * 100)} %")
+        t = res.get("detalle_10m", {}).get(r, {}).get("Cobertura objetivo")
+        if t is not None and not t.empty:
+            p = t.set_index("Clase (10 m)")["%"]
+            for clase, texto in (("Pastizal / pastos", "pastos"), ("Árboles", "árboles"),
+                                 ("Arbustal", "arbustal o rastrojo"), ("Cultivos", "cultivos")):
+                col[f"Dentro de {nom} del IDEAM: {texto}"] = f"{_fmt(float(p.get(clase, 0)))} %"
+        if col:
+            cols[r] = col
+    if not cols:
+        return pd.DataFrame()
+    t = pd.DataFrame(cols).fillna("—")
+    return t.reset_index().rename(columns={"index": "Indicador"})
+
+
+def _parrafos_10m(res, objetivos):
+    """Texto de la sección de coberturas a detalle."""
+    nom = " y ".join(objetivos).lower() if objetivos else "la cobertura objetivo"
+    rangos = [r for r in res["zonas"] if res.get("detalle_10m", {}).get(r, {}).get("AEE") is not None]
+    if not rangos:
+        return []
+    salida = [
+        "La cobertura oficial del AEE es la del Mapa de Ecosistemas del IDEAM (escala 1:100.000), cuya unidad mínima "
+        "cartografiable es de unas 25 ha. Como análisis complementario y más detallado se usó ESA WorldCover 2021 "
+        "(Zanaga et al., 2022), un mapa de cobertura de 10 m de resolución (0,01 ha por píxel) con evaluación de "
+        "exactitud publicada, homologado a la leyenda CORINE Land Cover adaptada para Colombia hasta el nivel 2 "
+        "(Tabla de homologación en el Excel del plan). ESA no separa los niveles 3 y 4 de CLC, por ejemplo el bosque "
+        "de galería del bosque denso o la vegetación secundaria, por lo que estas distinciones se mantienen con el "
+        "IDEAM."]
+    for r in rangos:
+        t = res["detalle_10m"][r]["AEE"]
+        t = t.assign(clc=t["Clase (10 m)"].map(_clc_de))
+        g = t.groupby("clc")["%"].sum().sort_values(ascending=False)
+        partes = ", ".join(f"{k[k.index(' ') + 1:].lower()} ({_fmt(v)} %)" for k, v in g.head(4).items())
+        frase = f"A 10 m, el AEE del {r.lower()} se compone de {partes}"
+        _, resumen = res.get("cruce", {}).get(r, (None, pd.DataFrame()))
+        if resumen is not None and not resumen.empty and resumen["Área IDEAM (ha)"].sum():
+            frase += (f"; concuerda con el IDEAM en el {_fmt(resumen['Concuerda a 10 m (ha)'].sum() / resumen['Área IDEAM (ha)'].sum() * 100)} "
+                      "% del área, lo que respalda su uso como complemento")
+        o = res["detalle_10m"][r].get("Cobertura objetivo")
+        if o is not None and not o.empty:
+            p = o.set_index("Clase (10 m)")["%"]
+            frase += (f". Dentro de los polígonos de {nom} del IDEAM, el {_fmt(float(p.get('Árboles', 0)))} % son árboles "
+                      f"y el {_fmt(float(p.get('Arbustal', 0)))} % arbustal: cercas vivas, árboles dispersos, relictos y "
+                      "rastrojos que la escala 1:100.000 no separa y que funcionan como núcleos para la restauración")
+        salida.append(frase + ".")
+    salida.append("La delimitación de coberturas del predio de compensación a escala 1:10.000, con verificación en "
+                  "campo, se hará en la fase de diagnóstico (fase 0), una vez seleccionado el predio.")
+    return salida
+
+
 def _medidas_rangos(res):
     """Hectáreas del AEE por medida que admite, una columna por rango (Tabla del plan)."""
     cols = {}
@@ -1006,6 +1134,25 @@ def word(res, objetivos, mapas, F=None, atc_por_rango=None):
     for r in rangos:
         doc.add_heading(r.upper(), 2)
         figura(f"coberturas {r}", f"Mapa de áreas potenciales para compensación en el {r.lower()}.")
+
+    # ── Coberturas a detalle (10 m) ─────────────────────────────────────────
+    t10 = tabla_coberturas_10m(res)
+    if not t10.empty:
+        doc.add_heading("¿Dónde compensar? · Coberturas a detalle del AEE (complementario)", 1)
+        guia("sección nueva del plan; va después de la zonificación potencial. Al insertarla, renumera las tablas y "
+             "figuras que siguen.")
+        p10 = _parrafos_10m(res, objetivos)
+        for p in p10[:-1]:
+            doc.add_paragraph(p)
+        titulo_tabla("Coberturas a detalle del AEE (ESA WorldCover 10 m, homologado a CLC nivel 2).")
+        _tabla(doc, t10, anchos=[3.2] + [2.2] * (len(t10.columns) - 1))
+        tc = tabla_control_10m(res, objetivos)
+        if not tc.empty:
+            titulo_tabla("Concordancia con el IDEAM 1:100.000 y composición a 10 m de la cobertura objetivo.")
+            _tabla(doc, tc, anchos=[4.0] + [2.0] * (len(tc.columns) - 1))
+        for r in rangos:
+            figura(f"10m {r}", f"Coberturas a detalle del AEE del {r.lower()} (ESA WorldCover 10 m, homologado a CLC).")
+        doc.add_paragraph(p10[-1])
 
     # ── Caracterización de fauna ─────────────────────────────────────────────
     if F:

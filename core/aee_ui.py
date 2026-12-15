@@ -271,7 +271,21 @@ def render(key, atc_por_rango=None, prefijo_archivo=None):
     for r, pest in zip(rangos, st.tabs([r.upper() for r in rangos])):
         with pest:
             st.caption(f"**{sal.nombre_area(res, r)}** · {sal._fmt(res['zonas'][r]['ha'])} ha")
-            st.image(s["mapas"][f"coberturas {r}"])
+            i1, i2 = st.columns(2)
+            i1.image(s["mapas"][f"coberturas {r}"], caption="IDEAM 1:100.000 (oficial)")
+            if f"10m {r}" in s["mapas"]:
+                i2.image(s["mapas"][f"10m {r}"], caption="A detalle: ESA 10 m homologado a CLC (complementario)")
+
+    t10 = sal.tabla_coberturas_10m(res)
+    if not t10.empty:
+        st.markdown("#### ¿Dónde compensar? · Coberturas a detalle del AEE (complementario)")
+        for p in sal._parrafos_10m(res, objetivos)[1:-1]:
+            st.caption(p)
+        a10, b10 = st.columns([3, 2])
+        a10.dataframe(t10, hide_index=True, width="stretch")
+        tc = sal.tabla_control_10m(res, objetivos)
+        if not tc.empty:
+            b10.dataframe(tc, hide_index=True, width="stretch")
 
     if F is not None:
         esp, col, nom_f = F["esp"], F["col_prob"], F["nombre_obj"].lower()

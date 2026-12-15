@@ -367,4 +367,60 @@ def test_word_por_items_del_plan_con_cobertura_y_perdida():
     texto = " ".join(p.text for p in d.paragraphs)
     assert "Esri" not in texto and "Anexo" not in texto
     assert "10 ha en el rango 1 (4 ha en 2021–2025)" in texto
-    assert len(d.tables) == 6      # composición, probabilidad, interés, esperada, medidas, pérdida
+    assert len(d.tables) == 8      # 10 m (2), composición, probabilidad, interés, esperada, medidas, pérdida
+
+
+def _res_10m():
+    res, F = _fauna(_res())
+    r1 = list(res["zonas"])[0]
+    res["detalle_10m"] = {r1: {
+        "AEE": pd.DataFrame({"Clase (10 m)": ["Pastizal / pastos", "Árboles", "Arbustal", "Manglar"],
+                             "Área (ha)": [70.0, 20.0, 8.0, 2.0], "%": [70.0, 20.0, 8.0, 2.0]}),
+        "Cobertura objetivo": pd.DataFrame({"Clase (10 m)": ["Pastizal / pastos", "Árboles"],
+                                            "Área (ha)": [9.0, 1.0], "%": [90.0, 10.0]})}}
+    res["cruce"] = {r1: aee.armar_cruce([("Pastos limpios", 30, 50.0), ("Pastos limpios", 10, 5.0)])}
+    return res, F, r1
+
+
+def test_coberturas_a_detalle_10m_homologadas_a_clc():
+    import docx
+    res, F, r1 = _res_10m()
+    t = sal.tabla_coberturas_10m(res)
+    assert list(t["Cobertura CLC (nivel 2)"]) == ["3.1 Bosques y árboles", "3.2 Arbustales y vegetación en transición",
+                                                  "2.3 Pastos", "Total"]
+    assert t.iloc[0, 1] == "22 ha (22,0 %)"            # árboles + manglar
+    tc = sal.tabla_control_10m(res, ["Pastos limpios"]).set_index("Indicador")
+    assert tc.loc["Dentro de pastos limpios del IDEAM: árboles", r1] == "10,0 %"
+    assert "Concordancia ESA 10 m con el IDEAM 1:100.000" in tc.index
+    tp = sal.tablas_plan(res, ["Pastos limpios"], F)
+    assert [x[0][:12] for x in tp["coberturas10m"]] == ["Coberturas a", "Control fren", "Homologación"]
+    d = docx.Document(io.BytesIO(sal.word(res, ["Pastos limpios"], {}, F, {r1: 8.05})))
+    titulos = [p.text for p in d.paragraphs if p.style.name.startswith("Heading")]
+    assert titulos.index("¿Dónde compensar? · Coberturas a detalle del AEE (complementario)") < titulos.index(
+        "Caracterización de fauna asociada a las AEE del municipio y la subzona hidrográfica")
+    texto = " ".join(p.text for p in d.paragraphs)
+    assert "el 10,0 % son árboles" in texto and "1:10.000" in texto
+
+
+def test_poligonos_clc_10m_con_unidad_minima_y_kmz():
+    import numpy as np
+    from rasterio.transform import from_origin
+    arr = np.zeros((60, 60), dtype="uint8")
+    arr[:, :30] = 3                       # pastos
+    arr[:, 30:] = 1                       # bosque
+    arr[10:12, 10:12] = 1                 # 4 píxeles = 0,04 ha: se funde con los pastos
+    paso = 10 / 111_320
+    g = aee.poligonizar_clc(arr, from_origin(-75.4, 9.1, paso, paso), 10)
+    assert set(g["Cobertura"]) == {"2.3 Pastos", "3.1 Bosques y árboles"} and len(g) == 2
+    assert g["ha"].sum() == pytest.approx(36, rel=0.03)
+    res, F, r1 = _res_10m()
+    res["poligonos_10m"] = {r1: g}
+    with zipfile.ZipFile(io.BytesIO(sal.kmz(res, ["Pastos limpios"], F))) as z:
+        kml = z.read("doc.kml").decode("utf-8")
+    assert "Coberturas a detalle 10 m (CLC nivel 2" in kml and "2.3 Pastos (" in kml and 'id="c10_3"' in kml
+
+
+def test_curvas_de_ganancia_de_cobertura():
+    from core import graficas
+    c = graficas.curvas(0.01029, 0.076, 0.85, 0.75, "Bosque seco")
+    assert list(c)[0] == "curva_ganancia_cobertura_15_anios.jpg" and all(v[:2] == b"\xff\xd8" for v in c.values())

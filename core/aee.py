@@ -385,6 +385,105 @@ CLASES_10M = {
     70: ("Nieve", "#f0f0f0"), 80: ("Agua", "#0064c8"), 90: ("Humedal herbáceo", "#0096a0"),
     95: ("Manglar", "#00cf75"), 100: ("Musgos y líquenes", "#fae6a0"),
 }
+# Homologación de cada clase ESA WorldCover a la leyenda CLC Colombia (nivel 1-2). ESA no separa los niveles
+# 3 y 4 (p. ej. bosque de galería frente a bosque denso, o vegetación secundaria), por eso se llega a nivel 2.
+CLC_10M = {
+    10: ("3.1 Bosques y árboles", "Píxeles dominados por árboles. En bosque es CLC 3.1; dentro de potreros son "
+                                 "árboles dispersos, cercas vivas y relictos (CLC 2.3.2 Pastos arbolados)."),
+    20: ("3.2 Arbustales y vegetación en transición", "CLC 3.2.2 Arbustal y 3.2.3 Vegetación secundaria baja; "
+                                                      "dentro de potreros, rastrojo (CLC 2.3.3 Pastos enmalezados)."),
+    30: ("2.3 Pastos", "CLC 2.3 Pastos (limpios, arbolados o enmalezados según los árboles que tenga alrededor); "
+                       "en zonas sin uso ganadero puede ser 3.2.1 Herbazal."),
+    40: ("2.1-2.2 Cultivos", "CLC 2.1 Cultivos transitorios y 2.2 Cultivos permanentes."),
+    50: ("1.1 Zonas urbanizadas", "CLC 1.1 Zonas urbanizadas e infraestructura."),
+    60: ("3.3 Áreas abiertas sin vegetación", "CLC 3.3 Áreas abiertas, sin o con poca vegetación."),
+    70: ("3.3.5 Zonas glaciares y nivales", "CLC 3.3.5."),
+    80: ("5.1 Aguas continentales", "CLC 5.1 Ríos, lagunas, ciénagas y cuerpos de agua artificiales."),
+    90: ("4.1 Áreas húmedas continentales", "CLC 4.1 Zonas pantanosas y vegetación acuática."),
+    95: ("3.1 Bosques (manglar)", "CLC 3.1 Bosque de manglar."),
+    100: ("3.3 Áreas abiertas (musgos y líquenes)", "CLC 3.3."),
+}
+
+
+def tabla_homologacion_clc():
+    """Clase ESA WorldCover → cobertura CLC Colombia (nivel 2), con su nota."""
+    return pd.DataFrame([{"Clase ESA WorldCover (10 m)": CLASES_10M[c][0], "Cobertura CLC (nivel 2)": CLC_10M[c][0],
+                          "Nota": CLC_10M[c][1]} for c in sorted(CLC_10M) if c not in (70, 100)])
+
+
+# Polígonos de coberturas a detalle (para el KMZ): las clases ESA se agrupan en las coberturas CLC nivel 2
+GRUPO_CLC_10M = {10: 1, 95: 1, 20: 2, 30: 3, 40: 4, 50: 5, 60: 6, 70: 6, 100: 6, 80: 7, 90: 8}
+COBERTURAS_CLC_10M = {
+    1: ("3.1 Bosques y árboles", "#1b7837"),
+    2: ("3.2 Arbustales y vegetación en transición", "#9bd16b"),
+    3: ("2.3 Pastos", "#f5b74e"),
+    4: ("2.1-2.2 Cultivos", "#e78ac3"),
+    5: ("1.1 Zonas urbanizadas", "#d7301f"),
+    6: ("3.3 Áreas abiertas sin vegetación", "#bdbdbd"),
+    7: ("5.1 Aguas continentales", "#2166ac"),
+    8: ("4.1 Áreas húmedas continentales", "#35978f"),
+}
+UMC_10M_HA = 0.25          # unidad mínima: la de un mapa 1:10.000
+
+
+def raster_clc_10m(geom, escala=10, max_pix=40e6):
+    """
+    Coberturas CLC nivel 2 (códigos de COBERTURAS_CLC_10M; 0 fuera de `geom`) de ESA WorldCover sobre la caja de
+    `geom`, en EPSG:4326. Devuelve (arreglo uint8, transformación afín, tamaño del píxel en metros).
+    """
+    import math
+    import numpy as np
+    from rasterio.transform import from_origin
+    ee = _ee()
+    x0, y0, x1, y1 = geom.bounds
+    while True:
+        paso = escala / 111_320
+        w, h = math.ceil((x1 - x0) / paso), math.ceil((y1 - y0) / paso)
+        if w * h <= max_pix and max(w, h) <= 32_000:
+            break
+        escala *= 2
+    desde = sorted(GRUPO_CLC_10M)
+    img = (_wc(ee).remap(desde, [GRUPO_CLC_10M[c] for c in desde], 0)
+           .clip(geom_ee(ee, geom, paso)).unmask(0).toUint8().rename("clc"))
+    arr = ee.data.computePixels({
+        "expression": img, "fileFormat": "NUMPY_NDARRAY",
+        "grid": {"dimensions": {"width": w, "height": h},
+                 "affineTransform": {"scaleX": paso, "shearX": 0, "translateX": x0,
+                                     "shearY": 0, "scaleY": -paso, "translateY": y1},
+                 "crsCode": "EPSG:4326"}})
+    return np.asarray(arr["clc"], dtype="uint8"), from_origin(x0, y1, paso, paso), escala
+
+
+def poligonizar_clc(arr, transform, escala_m, umc_ha=UMC_10M_HA):
+    """
+    Raster de coberturas → GeoDataFrame de polígonos (columnas «codigo», «Cobertura», «ha»): los parches menores
+    que la unidad mínima se funden con el vecino más grande y los bordes en escalera se suavizan.
+    """
+    import math
+    import numpy as np
+    from rasterio import features
+    from shapely.geometry import shape
+    minimo = max(1, math.ceil(umc_ha * 10_000 / escala_m ** 2))
+    datos = arr > 0
+    limpio = features.sieve(arr, size=minimo, connectivity=4, mask=datos) if datos.any() else arr
+    paso = abs(transform.a)
+    filas = [(int(v), shape(g).simplify(paso * 0.6, preserve_topology=True))
+             for g, v in features.shapes(limpio, mask=limpio > 0, transform=transform, connectivity=4)]
+    if not filas:
+        return gpd.GeoDataFrame({"codigo": [], "Cobertura": [], "ha": []}, geometry=[], crs=4326)
+    gdf = gpd.GeoDataFrame({"codigo": [c for c, _ in filas]}, geometry=[g for _, g in filas], crs=4326)
+    gdf = gdf[~gdf.geometry.is_empty]
+    gdf["Cobertura"] = gdf["codigo"].map(lambda c: COBERTURAS_CLC_10M[c][0])
+    gdf["ha"] = gdf.to_crs(gdf.estimate_utm_crs()).area / 10_000
+    return gdf.reset_index(drop=True)
+
+
+def poligonos_clc_10m(geom, escala=10):
+    """Polígonos de coberturas a detalle (ESA 10 m homologado a CLC nivel 2, unidad mínima 0,25 ha) del AEE."""
+    arr, transform, escala_m = raster_clc_10m(geom, escala)
+    return poligonizar_clc(arr, transform, escala_m)
+
+
 # Clases de 10 m que confirman cada tipo de cobertura 1:100.000
 COMPATIBLE_10M = {
     "Pastos limpios": {30, 40, 60}, "Pastos": {30, 40, 60}, "Cultivos y mosaicos agrícolas": {30, 40, 60},

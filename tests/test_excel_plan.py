@@ -39,7 +39,7 @@ def test_excel_del_plan_con_tablas_del_aee_en_orden_del_pccb():
     datos = _datos()
     datos["aee"] = sal.tablas_plan(res, ["Pastos limpios"], F)
     xl = pd.ExcelFile(io.BytesIO(exportar_excel.build_excel(datos)))
-    assert xl.sheet_names == ["Resumen", "Coberturas y FCAFU", "ATC por rango", "Fauna AEE", "Especies compensación",
+    assert xl.sheet_names == ["Resumen", "Coberturas y FCAFU", "ATC por rango", "Coberturas 10 m", "Fauna AEE", "Especies compensación",
                               "Medidas por rango", "Adicionalidad", "Alertas recientes", "Iniciativas",
                               "Especies y amenaza"]
     fauna = pd.read_excel(xl, "Fauna AEE", header=None).astype(str).to_string()

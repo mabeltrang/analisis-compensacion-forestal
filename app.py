@@ -1918,6 +1918,12 @@ from config.ecosistemas_k import detectar_ecosistema_por_bioma
 # ══════════════════════════════════════════════════════════════════════════════
 # Cada sección es un contenedor creado aquí en orden visual; el código de cada
 # una se escribe más abajo (en otro orden) y aparece en su lugar.
+@st.cache_data(show_spinner=False)
+def _curvas_ganancia(tasa, k, f_c, f_r, ecosistema):
+    from core.graficas import curvas
+    return curvas(tasa, k, f_c, f_r, ecosistema)
+
+
 tab1, tab2, tab3, tab9, tab4, tab8, tab6, tab7, tab5 = st.tabs([
     "📍 Contexto",
     "🌳 FCAFU",
@@ -2374,6 +2380,17 @@ with tab4:
                    f"{F_RESTAURAR}, con k = {K_RESTAURAR} ({ecosistema_sel}). Es la tabla de resultados de la "
                    "adicionalidad del plan; las fórmulas quedan en la hoja «Adicionalidad» del Excel.")
 
+        # Gráfica de ganancia de cobertura vegetal (va también en el ZIP de Exportar)
+        st.markdown("#### Ganancia de cobertura vegetal por hectárea compensada")
+        _curvas = _curvas_ganancia(tasa_bau, K_RESTAURAR, F_CONSERVAR, F_RESTAURAR, ecosistema_sel)
+        for (_nom_c, _jpg), _tab_c in zip(_curvas.items(), st.tabs(["15 años", "Hasta estabilización"])):
+            with _tab_c:
+                st.image(_jpg)
+                st.download_button("🖼️ Descargar gráfica (JPG)", _jpg, _nom_c, "image/jpeg",
+                                   key=f"descarga_{_nom_c}")
+        st.caption(f"Conservar usa la TPACB del municipio ({tasa_bau*100:.3f} %); restaurar, k = {K_RESTAURAR} "
+                   f"({ecosistema_sel}). Líneas punteadas: 3, 5, 10 y 15 años. Las dos gráficas van en el ZIP.")
+
     with st.expander("📖 Metodología y fuentes"):
         st.markdown(f"""
 **Conservar — fórmula exponencial acumulada**
@@ -2537,11 +2554,16 @@ with tab5:
             from core.aee_salidas import agregar_al_zip
             st.download_button(
                 label="📦 Descargar todo (ZIP): Excel del plan, Word, especies y GBIF, KMZ y mapas",
-                data=agregar_al_zip(_salidas_aee["zip"], {f"plan_compensacion_{nombre_mun}.xlsx": _excel_plan}),
+                data=agregar_al_zip(_salidas_aee["zip"], {
+                    f"plan_compensacion_{nombre_mun}.xlsx": _excel_plan,
+                    **{f"graficas/{n}": b for n, b in _curvas_ganancia(
+                        tasa_bau, K_RESTAURAR, F_CONSERVAR, F_RESTAURAR, ecosistema_sel).items()}}),
                 file_name=f"compensacion_{nombre_mun}.zip", mime="application/zip", type="primary",
             )
             st.caption("El ZIP trae: el Excel del plan con todas las tablas que van en el PCCB, el Word con los textos "
-                       "del AEE y la fauna, el Excel de especies y registros de GBIF (respaldo), el KMZ y las figuras.")
+                       "del AEE, las coberturas a detalle y la fauna, el Excel de especies y registros de GBIF "
+                       "(respaldo), el KMZ, los mapas (carpeta «mapas») y las curvas de ganancia de cobertura "
+                       "(carpeta «graficas»).")
         elif _trabajo_aee and _trabajo_aee["estado"] == "corriendo":
             st.info(f"⏳ El AEE y la fauna se están calculando ({_trabajo_aee['avance']:.0%}). Cuando terminen, "
                     "aquí aparecerá el ZIP con todo; mientras tanto puedes bajar el Excel del plan.")
